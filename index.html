@@ -7,8 +7,9 @@
 <meta name="claude:search" content="A tool that breaks a video into shots by reading the shot number burned into the picture. Drop a video, drag a box over the shot number on a snapshot, and get a list of shots with frame counts and a thumbnail of each, to check and download as an Excel file. Works in Chrome or Edge on Mac and Windows; the video stays on the computer.">
 <!-- Security: this page may load files only from its own address, and may send nothing anywhere.
      It stores nothing: no cookies, no local storage, no cache of the video or results. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob:; style-src 'self' 'unsafe-inline'; font-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; manifest-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob:; style-src 'self' 'unsafe-inline'; font-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; manifest-src 'self'">
 <meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#0c0d0f">
 <style>
 :root{color-scheme:dark;--bg:#0c0d0f;--panel:#16181c;--panel2:#1e2126;--line:#2a2e35;--ink:#eceef1;--dim:#8e96a1;--amber:#ffb627;--amber-ink:#1a1206;--bad:#ff5d4d;--ok:#3ecf8e;
   --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"Cascadia Mono",monospace}
@@ -36,6 +37,8 @@ button.quiet{background:transparent}
 .steps li.on{color:var(--ink);background:var(--panel2)}
 .steps li.on b{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
 .steps li.done b{background:var(--ok);border-color:var(--ok);color:#06140d}
+.bar #install{margin-left:auto;min-height:36px;font-size:14px}
+.bar #install:not(.hide)+.private{margin-left:0}
 .bar .private{margin-left:auto;font-size:13px;color:var(--dim);white-space:nowrap}
 
 /* empty state */
@@ -127,6 +130,7 @@ td button.join:hover{color:var(--ink)}
     <li data-step="3"><b>3</b><span>Find shots</span></li>
     <li data-step="4"><b>4</b><span>Check &amp; export</span></li>
   </ol>
+  <button id="install" class="quiet hide">Install app</button>
   <span class="private">Runs in this browser · nothing is uploaded or saved</span>
 </header>
 

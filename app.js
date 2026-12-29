@@ -578,4 +578,11 @@ function removeVideo(message) {
   setStep(1); $('loaderr').style.color = 'var(--ok)'; $('loaderr').textContent = message;
   scrollTo(0, 0);
 }
+
+// Installable and usable offline (served over https only; the desktop app has its own files)
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('install').classList.remove('hide'); });
+$('install').onclick = async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; $('install').classList.add('hide'); };
+addEventListener('appinstalled', () => $('install').classList.add('hide'));
 }
