@@ -17,7 +17,8 @@ or Windows. Everything runs in the browser: the video is never uploaded.
   is not part of this site.
 - **Nothing is kept.** No cookies, no browser storage, no cache: the video, snapshots,
   thumbnails and shot list exist only while the tab is open. The Excel file is saved only
-  when you press Download.
+  when you press Download, and then the page removes the video and everything taken from it.
+  (The original video file on your computer stays where it is: a web page cannot delete it.)
 - **No third parties.** The libraries it uses (mp4box.js, tesseract.js, ExcelJS) are copies
   in `lib/`, identical to the official npm packages and checked by hash. No fonts, analytics
   or trackers.

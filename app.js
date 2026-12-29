@@ -25,6 +25,7 @@ document.body.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files
 
 async function load(file) {
   forgetResults(); st.file = file;
+  $('loaderr').style.color = 'var(--bad)';
   const err = t => { $('loaderr').textContent = t; $('s1').classList.remove('hide'); $('work').classList.add('hide'); };
   $('loaderr').textContent = `Opening ${file.name}…`;
   if (!('VideoDecoder' in window)) { err('This browser cannot decode video frames. Please use Chrome or Edge.'); return; }
@@ -560,5 +561,21 @@ $('xlsx').onclick = async () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  removeVideo(`Excel file saved: ${name}. The video and everything taken from it have been removed from this page.`);
 };
+// Forget the video and all that came from it: snapshots, label images, thumbnails, results.
+// (The original file on the computer's disk is the person's own; a web page cannot delete it.)
+function removeVideo(message) {
+  st.stop = true; forgetResults();
+  st.file = null; st.snaps = []; st.snapIndex = 0; st.box = null; st.preview = null;
+  $('file').value = '';
+  const c = $('snap'); c.width = c.height = 0;
+  $('crop').removeAttribute('src'); $('strip').textContent = ''; $('reads').textContent = '–';
+  $('fileinfo').textContent = ''; $('status').textContent = ''; $('log').textContent = '';
+  $('bar').classList.add('hide'); $('stop').classList.add('hide'); $('start').disabled = false;
+  $('stagehint').classList.remove('hide');
+  $('work').classList.add('hide'); $('s4').classList.add('hide'); $('s1').classList.remove('hide');
+  setStep(1); $('loaderr').style.color = 'var(--ok)'; $('loaderr').textContent = message;
+  scrollTo(0, 0);
+}
 }
