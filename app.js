@@ -398,11 +398,18 @@ async function findShots() {
   const starts = [{ f: 0, code: codes[0] }];
   if (approx.length !== changes.length + 1) throw new Error('internal: shots out of step');
   for (const { i, p } of changes) {
-    let cut = samples[i].n; // the sample that already shows the new code
+    // The cut is right after the last frame still showing the old number. Where frames near
+    // the cut are unreadable (a flash, a dissolve), that holds better than the first frame
+    // read as the new number, which depends on how well those frames happen to decode.
+    let cut = samples[i].n, lastOld = -1, firstNew = -1; // samples[i] already shows the new code
     for (let f = samples[p].n + 1; f < samples[i].n; f++) {
-      const c = exact.get(f);
-      if (c != null && editDistance(c, codes[i]) < editDistance(c, codes[p])) { cut = f; break; }
+      const c = exact.get(f); if (c == null) continue;
+      const dOld = editDistance(c, codes[p]), dNew = editDistance(c, codes[i]);
+      if (dOld < dNew && dOld <= 2) lastOld = f;
+      else if (dNew < dOld && firstNew < 0) firstNew = f;
     }
+    if (lastOld >= 0 && (firstNew < 0 || firstNew > lastOld)) cut = lastOld + 1;
+    else if (firstNew >= 0) cut = firstNew;
     starts.push({ f: cut, code: codes[i] });
   }
   // A stretch with no readable label stays with the shot before it; at the very start or
