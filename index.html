@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shot breakdown</title>
+<meta name="claude:search" content="A tool that breaks a video into shots by reading the shot number burned into the picture. Drop a video, drag a box over the shot number on a snapshot, and get a list of shots with frame counts and a thumbnail of each, to check and download as an Excel file. Works in Chrome or Edge on Mac and Windows; the video stays on the computer.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100,400;100,600;112,800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0c0d0f;--panel:#16181c;--panel2:#1e2126;--line:#2a2e35;--ink:#eceef1;--dim:#8e96a1;--amber:#ffb627;--amber-ink:#1a1206;--bad:#ff5d4d;--ok:#3ecf8e;
+  --sans:"Archivo",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans);overflow-x:clip}
+button{font:600 15px/1 var(--sans);min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);cursor:pointer}
+button:hover{border-color:#4a515b}
+button:focus-visible,input:focus-visible,.shotcode:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+button:disabled{opacity:.4;cursor:default}
+button.go{background:var(--amber);border-color:var(--amber);color:var(--amber-ink);font-weight:800}
+button.go:hover{filter:brightness(1.08)}
+button.quiet{background:transparent}
+.hide{display:none!important}
+.dim{color:var(--dim)}
+
+/* top bar */
+.bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:22px;padding:0 24px;height:60px;background:rgba(12,13,15,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font:800 19px/1 var(--sans);font-stretch:112%;letter-spacing:-.01em;white-space:nowrap}
+.brand i{width:26px;height:18px;border:2px solid var(--ink);border-radius:3px;position:relative}
+.brand i::after{content:"";position:absolute;right:2px;top:2px;width:9px;height:5px;background:var(--amber)}
+.steps{display:flex;gap:4px;margin:0;padding:0;list-style:none;overflow-x:auto}
+.steps li{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:99px;color:var(--dim);font-size:14px;white-space:nowrap}
+.steps li b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--line);font-size:12px}
+.steps li.on{color:var(--ink);background:var(--panel2)}
+.steps li.on b{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
+.steps li.done b{background:var(--ok);border-color:var(--ok);color:#06140d}
+.bar .private{margin-left:auto;font-size:13px;color:var(--dim);white-space:nowrap}
+
+/* empty state */
+#s1{min-height:calc(100vh - 60px);display:grid;place-items:center;padding:32px 24px}
+#drop{width:min(980px,100%);display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:40px;align-items:center;border:2px dashed var(--line);border-radius:18px;padding:44px;transition:border-color .15s,background .15s}
+#drop.over{border-color:var(--amber);background:rgba(255,182,39,.05)}
+#drop h1{font:800 50px/1.02 var(--sans);font-stretch:112%;margin:0 0 14px;letter-spacing:-.02em}
+#drop p{margin:0 0 22px;color:var(--dim);max-width:46ch}
+.frame{aspect-ratio:16/9;border-radius:10px;background:radial-gradient(120% 90% at 30% 70%,#3b2f22 0,#17140f 55%,#0b0a08 100%);position:relative;overflow:hidden;box-shadow:0 30px 60px -25px #000}
+.frame::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 8.5%,rgba(255,255,255,.025) 8.5% 9%)}
+.frame .lbl{position:absolute;right:7%;top:8%;font:700 clamp(10px,1.6vw,15px)/1 var(--mono);background:#000;color:#fff;padding:4px 6px}
+.frame .lbl+.lbl{top:19%;right:auto;left:auto;right:7%;font-size:clamp(9px,1.2vw,12px);opacity:.75}
+.frame .sel{position:absolute;right:5%;top:5%;width:38%;height:13%;border:2px solid var(--amber);border-radius:3px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
+.frame .cap{position:absolute;left:6%;bottom:8%;font:600 clamp(10px,1.4vw,14px)/1 var(--sans);color:rgba(255,255,255,.55);letter-spacing:.04em}
+.formats{font-size:13px;color:var(--dim);margin-top:14px}
+
+/* workspace */
+#work{max-width:1400px;margin:auto;padding:20px 24px 28px;display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;align-items:start}
+.viewer{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.vhead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 2px 12px}
+.vhead h2{margin:0;font:700 18px/1.2 var(--sans)}
+#stage{position:relative;background:#000;border-radius:8px;overflow:hidden;touch-action:none;cursor:crosshair;user-select:none}
+#stage canvas{display:block;width:100%;height:auto}
+#stagehint{position:absolute;left:12px;bottom:12px;background:rgba(0,0,0,.7);color:#fff;font-size:13px;padding:6px 10px;border-radius:6px;pointer-events:none}
+#strip{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:6px;margin-top:10px}
+#strip button{padding:0;min-height:0;border-radius:5px;overflow:hidden;border:2px solid transparent;background:#000;aspect-ratio:16/9}
+#strip button.on{border-color:var(--amber)}
+#strip img{width:100%;height:100%;object-fit:cover;display:block;opacity:.75}
+#strip button.on img,#strip button:hover img{opacity:1}
+.side{display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h3{margin:0 0 10px;font:700 13px/1.2 var(--sans);color:var(--dim)}
+#fileinfo{margin:0;font-size:14px;color:var(--dim);overflow-wrap:anywhere}
+#fileinfo strong{display:block;color:var(--ink);font-size:16px;margin-bottom:2px}
+.readout{background:#000;border-radius:8px;padding:10px;display:grid;gap:10px}
+#crop{width:100%;max-height:64px;object-fit:contain;background:#000;border-radius:4px}
+#reads{font:700 24px/1.15 var(--mono);color:var(--amber);overflow-wrap:anywhere}
+#reads.none{color:var(--bad);font:600 15px/1.3 var(--sans)}
+.card p.tip{margin:10px 0 0;font-size:14px;color:var(--dim)}
+.navrow{display:flex;gap:8px;align-items:center}
+.navrow button{min-width:44px;padding:0}
+#snapno{font-size:14px;color:var(--dim);flex:1;text-align:center}
+.runrow{display:flex;gap:10px}
+.runrow .go{flex:1;font-size:17px;min-height:52px}
+progress{width:100%;height:8px;margin-top:12px;accent-color:var(--amber);border-radius:99px}
+#status{margin:10px 0 0;font-size:14px;color:var(--dim)}
+details{margin-top:8px}
+summary{cursor:pointer;font-size:13px;color:var(--dim)}
+#log{font:12px/1.45 var(--mono);color:var(--dim);white-space:pre-wrap;max-height:140px;overflow:auto;margin-top:6px}
+
+/* results */
+#s4{max-width:1400px;margin:0 auto 60px;padding:0 24px}
+.rhead{position:sticky;top:60px;z-index:3;display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:var(--bg);padding:14px 0;border-bottom:1px solid var(--line)}
+.rhead h2{margin:0 12px 0 0;font:800 30px/1.05 var(--sans);font-stretch:112%;letter-spacing:-.01em}
+.stats{display:flex;gap:22px;margin:0 auto 0 0;flex-wrap:wrap}
+.stat b{display:block;font:800 22px/1 var(--sans);font-stretch:112%;font-variant-numeric:tabular-nums}
+.stat span{font-size:13px;color:var(--dim)}
+.stat.warn b{color:var(--bad)}
+.note{font-size:14px;color:var(--dim);margin:12px 0 6px;max-width:80ch}
+.scroll{overflow-x:auto}
+table{border-collapse:separate;border-spacing:0 8px;width:100%}
+th{font:600 12px/1 var(--sans);color:var(--dim);text-align:left;padding:4px 14px}
+td{background:var(--panel);padding:8px 14px;vertical-align:middle;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+td:first-child{border-left:1px solid var(--line);border-radius:10px 0 0 10px;width:56px;color:var(--dim);font:600 14px/1 var(--mono);text-align:right}
+td:last-child{border-right:1px solid var(--line);border-radius:0 10px 10px 0;text-align:right}
+tr.flag td{background:#22171a;border-color:#5a2a2a}
+tr.flag td:first-child{box-shadow:inset 4px 0 var(--bad)}
+td img.thumb{width:200px;aspect-ratio:16/9;object-fit:cover;display:block;border-radius:6px;background:#000}
+td img.lab{height:32px;max-width:220px;object-fit:contain;display:block;background:#000;border-radius:4px}
+.shotcode{font:700 18px/1 var(--mono);color:var(--ink);background:transparent;border:1px solid transparent;border-radius:6px;padding:8px;width:100%;max-width:240px;min-height:40px}
+.shotcode:hover{border-color:var(--line)}
+.frames{font:800 24px/1 var(--sans);font-stretch:112%;font-variant-numeric:tabular-nums}
+.frames small{display:block;font:500 12px/1.3 var(--sans);color:var(--dim);font-stretch:100%}
+.why{display:block;font:500 12px/1.3 var(--sans);color:var(--bad);margin-top:6px}
+td button.join{font-size:13px;min-height:36px;padding:0 12px;background:transparent;color:var(--dim)}
+td button.join:hover{color:var(--ink)}
+
+@media(max-width:980px){#work{grid-template-columns:minmax(0,1fr)}#drop{grid-template-columns:minmax(0,1fr);padding:28px}#drop h1{font-size:38px}}
+@media(max-width:640px){.bar .private,.steps li span{display:none}#strip{grid-template-columns:repeat(5,minmax(0,1fr))}#strip button:nth-child(n+6){display:none}td img.thumb{width:120px}.rhead h2{font-size:24px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><i></i>Shot Breakdown</div>
+  <ol class="steps" id="steps">
+    <li data-step="1" class="on"><b>1</b><span>Video</span></li>
+    <li data-step="2"><b>2</b><span>Shot number</span></li>
+    <li data-step="3"><b>3</b><span>Find shots</span></li>
+    <li data-step="4"><b>4</b><span>Check &amp; export</span></li>
+  </ol>
+  <span class="private">Runs in this browser · nothing is uploaded</span>
+</header>
+
+<section id="s1">
+  <div id="drop">
+    <div>
+      <h1>Every shot,<br>by its own number.</h1>
+      <p>Drop a lineup or cut. Mark where the shot number is burned in, and get every shot with its frame count and a thumbnail, ready for Excel.</p>
+      <button id="pick" class="go">Choose a video…</button>
+      <div class="formats">or drop it anywhere on this page · MP4 or MOV, H.264 or H.265 · Chrome or Edge</div>
+      <p id="loaderr" class="dim" style="color:var(--bad);margin:14px 0 0"></p>
+    </div>
+    <div class="frame" aria-hidden="true"><span class="sel"></span><span class="lbl">EP01_SH005</span><span class="lbl">164</span><span class="cap">VFX LINEUP</span></div>
+  </div>
+  <input type="file" id="file" accept="video/*,.mp4,.mov,.m4v" class="hide">
+</section>
+
+<div id="work" class="hide">
+  <section class="viewer" id="s2">
+    <div class="vhead"><h2>Drag a box over the shot number</h2><button id="change" class="quiet">Change video</button></div>
+    <div id="stage"><canvas id="snap"></canvas><span id="stagehint">Click and drag around the shot number only</span></div>
+    <div id="strip" aria-label="Snapshots"></div>
+  </section>
+  <aside class="side">
+    <div class="card"><h3>Video</h3><p id="fileinfo"></p></div>
+    <div class="card">
+      <h3>Shot number in the box</h3>
+      <div class="readout"><img id="crop" alt="The selected area"><div id="reads">–</div></div>
+      <div class="navrow" style="margin-top:10px"><button id="prev" aria-label="Previous snapshot">‹</button><span id="snapno"></span><button id="next" aria-label="Next snapshot">›</button></div>
+      <p class="tip">Check a few snapshots: the box is followed through every frame of the video.</p>
+    </div>
+    <div class="card" id="s3">
+      <h3>Find the shots</h3>
+      <div class="runrow"><button id="start" class="go">Start</button><button id="stop" class="hide">Stop</button></div>
+      <progress id="bar" value="0" max="1" class="hide"></progress>
+      <p id="status"></p>
+      <details><summary>Details</summary><div id="log"></div></details>
+    </div>
+  </aside>
+</div>
+
+<section id="s4" class="hide">
+  <div class="rhead">
+    <h2>Shot list</h2>
+    <div class="stats" id="stats"></div>
+    <button id="copy">Copy as text</button>
+    <button id="xlsx" class="go">Download Excel</button>
+  </div>
+  <p class="note">Rows in red need a look: compare the label from the video with the shot number, and click the number to fix it. Neighbouring rows with the same number are joined in the download.</p>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Label in the video</th><th>Shot #</th><th>Frames</th><th>Thumbnail</th><th></th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const SAMPLE = 6;          // read the label every 6th frame; cuts are then pinned to the exact frame
+const SCALE = 3;           // the label area is enlarged 3x before reading
+const THUMB_W = 640;
+const st = { file: null, snaps: [], snapIndex: 0, box: null, polarity: 1, stop: false, shots: [] };
+window.__st = st; // for the automated checks in tests/
+
+// ---------- 1. load ----------
+const drop = $('drop');
+$('pick').onclick = () => $('file').click();
+$('change').onclick = () => $('file').click();
+function setStep(n) { document.querySelectorAll('#steps li').forEach(li => { const k = +li.dataset.step; li.className = k === n ? 'on' : k < n ? 'done' : ''; }); }
+function setInfo(name, rest) { const p = $('fileinfo'); p.textContent = ''; const b = document.createElement('strong'); b.textContent = name; p.append(b, rest); }
+$('file').onchange = e => e.target.files[0] && load(e.target.files[0]);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) load(f); };
+document.body.ondragover = e => e.preventDefault();
+document.body.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) load(f); };
+
+async function load(file) {
+  st.file = file;
+  const err = t => { $('loaderr').textContent = t; $('s1').classList.remove('hide'); $('work').classList.add('hide'); };
+  $('loaderr').textContent = `Opening ${file.name}…`;
+  if (!('VideoDecoder' in window)) { err('This browser cannot decode video frames. Please use Chrome or Edge.'); return; }
+  const v = document.createElement('video');
+  v.muted = true; v.preload = 'auto'; v.src = URL.createObjectURL(file);
+  try { await once(v, 'loadedmetadata'); } catch { err('This browser cannot open this video. Try an H.264 MP4.'); return; }
+  st.snaps = [];
+  for (let i = 1; i <= 9; i++) {
+    v.currentTime = v.duration * i / 10;
+    await once(v, 'seeked');
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext('2d').drawImage(v, 0, 0); st.snaps.push(c);
+  }
+  URL.revokeObjectURL(v.src);
+  $('loaderr').textContent = '';
+  setInfo(file.name, `${(file.size / 1e6).toFixed(0)} MB · ${v.videoWidth}×${v.videoHeight} · ${fmtTime(v.duration)}`);
+  try { const b = JSON.parse(localStorage.getItem('shot-box')); if (b && b.w > 0) st.box = b; } catch {}
+  st.box ??= { x: 0.70, y: 0.0, w: 0.30, h: 0.20 };
+  st.snapIndex = 0;
+  $('s1').classList.add('hide'); $('work').classList.remove('hide'); $('s4').classList.add('hide');
+  const strip = $('strip'); strip.textContent = '';
+  st.snaps.forEach((c, i) => { const b = document.createElement('button'), im = new Image();
+    im.src = c.toDataURL('image/jpeg', 0.6); im.alt = ''; b.appendChild(im); b.setAttribute('aria-label', `Snapshot ${i + 1}`);
+    b.onclick = () => { st.snapIndex = i; drawSnap(); readBox(); }; strip.appendChild(b); });
+  setStep(2); $('status').textContent = ''; $('log').textContent = '';
+  drawSnap(); readBox();
+}
+const once = (el, ev) => new Promise((res, rej) => { el.addEventListener(ev, res, { once: true }); el.addEventListener('error', rej, { once: true }); });
+const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+
+// ---------- 2. box ----------
+const snap = $('snap'), sctx = snap.getContext('2d');
+function drawSnap() {
+  const src = st.snaps[st.snapIndex]; if (!src) return;
+  snap.width = src.width; snap.height = src.height;
+  sctx.drawImage(src, 0, 0);
+  const b = st.box; if (!b) return;
+  const W = snap.width, H = snap.height, x = b.x * W, y = b.y * H, w = b.w * W, h = b.h * H;
+  sctx.fillStyle = 'rgba(0,0,0,.5)';
+  sctx.beginPath(); sctx.rect(0, 0, W, H); sctx.rect(x, y, w, h); sctx.fill('evenodd');
+  sctx.strokeStyle = '#ffd23f'; sctx.lineWidth = Math.max(2, W / 500); sctx.strokeRect(x, y, w, h);
+  $('snapno').textContent = `Snapshot ${st.snapIndex + 1} of ${st.snaps.length}`;
+  [...$('strip').children].forEach((b, i) => b.classList.toggle('on', i === st.snapIndex));
+}
+let dragFrom = null;
+const frac = e => { const r = snap.getBoundingClientRect(); return { x: clamp((e.clientX - r.left) / r.width), y: clamp((e.clientY - r.top) / r.height) }; };
+const clamp = v => Math.min(1, Math.max(0, v));
+$('stage').onpointerdown = e => { dragFrom = frac(e); $('stage').setPointerCapture(e.pointerId); $('stagehint').classList.add('hide'); };
+$('stage').onpointermove = e => { if (!dragFrom) return; const p = frac(e);
+  st.box = { x: Math.min(p.x, dragFrom.x), y: Math.min(p.y, dragFrom.y), w: Math.abs(p.x - dragFrom.x), h: Math.abs(p.y - dragFrom.y) }; drawSnap(); };
+$('stage').onpointerup = () => { if (!dragFrom) return; dragFrom = null;
+  if (st.box.w > 0.005 && st.box.h > 0.005) { try { localStorage.setItem('shot-box', JSON.stringify(st.box)); } catch {} readBox(); } };
+$('prev').onclick = () => { if (!st.snaps.length) return; st.snapIndex = (st.snapIndex + st.snaps.length - 1) % st.snaps.length; drawSnap(); readBox(); };
+$('next').onclick = () => { if (!st.snaps.length) return; st.snapIndex = (st.snapIndex + 1) % st.snaps.length; drawSnap(); readBox(); };
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; if (e.key === 'ArrowLeft') $('prev').click(); if (e.key === 'ArrowRight') $('next').click(); });
+
+let readSeq = 0;
+async function readBox() {
+  const seq = ++readSeq, src = st.snaps[st.snapIndex]; if (!src || !st.box) return;
+  const im = cropGray(src, src.width, src.height);
+  $('crop').src = grayToURL(im);
+  $('reads').textContent = 'reading…'; $('reads').className = '';
+  // the label may be light on dark or dark on light: keep whichever gives cleaner characters
+  const a = mainRun(glyphs(im, 1)), b = mainRun(glyphs(im, -1));
+  st.polarity = (b.length > a.length) ? -1 : 1;
+  const gs = st.polarity === 1 ? a : b;
+  const none = () => { $('reads').textContent = 'Nothing readable here: move or resize the box'; $('reads').className = 'none'; };
+  if (!gs.length) { if (seq === readSeq) none(); return; }
+  // learn the characters from all the snapshots, as the shot finding does from the whole video
+  const key = JSON.stringify(st.box) + st.polarity;
+  if (st.preview?.key !== key) {
+    const snaps = st.snaps.map(c => { const m = cropGray(c, c.width, c.height); return { im: m, gs: mainRun(glyphs(m, st.polarity)) }; });
+    const learned = await learnCharacters(snaps, 1);
+    if (seq !== readSeq) return;
+    st.preview = { key, codes: snaps.map(x => x.gs.length ? learned.codeOf(x.ids) : '') };
+  }
+  const t = st.preview.codes[st.snapIndex] || '';
+  if (t.replace(/\?/g, '')) $('reads').textContent = t; else none();
+}
+
+// ---------- image helpers ----------
+const work = document.createElement('canvas'), wctx = work.getContext('2d', { willReadFrequently: true });
+function cropPixels(W, H) {
+  const b = st.box, sx = Math.round(b.x * W), sy = Math.round(b.y * H);
+  return { sx, sy, sw: Math.max(1, Math.round(b.w * W)), sh: Math.max(1, Math.round(b.h * H)) };
+}
+// the box, enlarged 3x, as grey values
+function cropGray(src, W, H) {
+  const { sx, sy, sw, sh } = cropPixels(W, H), w = sw * SCALE, h = sh * SCALE;
+  work.width = w; work.height = h;
+  wctx.imageSmoothingEnabled = true; wctx.imageSmoothingQuality = 'high';
+  wctx.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+  const d = wctx.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
+  for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
+  return { w, h, g };
+}
+function grayToURL(im, maxW = 600) {
+  const c = document.createElement('canvas'), k = Math.min(1, maxW / im.w); c.width = Math.round(im.w * k); c.height = Math.round(im.h * k);
+  const t = document.createElement('canvas'); t.width = im.w; t.height = im.h;
+  const id = t.getContext('2d').createImageData(im.w, im.h);
+  for (let i = 0; i < im.g.length; i++) { id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = im.g[i]; id.data[i * 4 + 3] = 255; }
+  t.getContext('2d').putImageData(id, 0, 0);
+  c.getContext('2d').drawImage(t, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.8);
+}
+
+// ---------- finding characters ----------
+// Characters are blobs of text-coloured pixels of about the same height on one line.
+function glyphs(im, polarity) {
+  const { w, h, g } = im, thr = 140, lab = new Int32Array(w * h).fill(-1), cs = [];
+  const on = polarity === 1 ? i => g[i] > thr : i => g[i] < 255 - thr;
+  for (let i = 0; i < w * h; i++) if (on(i) && lab[i] < 0) {
+    const stack = [i], c = { x0: w, x1: 0, y0: h, y1: 0, px: [] }; lab[i] = cs.length;
+    while (stack.length) {
+      const j = stack.pop(), x = j % w, y = (j / w) | 0; c.px.push(j);
+      if (x < c.x0) c.x0 = x; if (x > c.x1) c.x1 = x; if (y < c.y0) c.y0 = y; if (y > c.y1) c.y1 = y;
+      if (x > 0 && lab[j - 1] < 0 && on(j - 1)) { lab[j - 1] = cs.length; stack.push(j - 1); }
+      if (x < w - 1 && lab[j + 1] < 0 && on(j + 1)) { lab[j + 1] = cs.length; stack.push(j + 1); }
+      if (y > 0 && lab[j - w] < 0 && on(j - w)) { lab[j - w] = cs.length; stack.push(j - w); }
+      if (y < h - 1 && lab[j + w] < 0 && on(j + w)) { lab[j + w] = cs.length; stack.push(j + w); }
+    }
+    cs.push(c);
+  }
+  const ok = cs.filter(c => c.x0 > 0 && c.y0 > 0 && c.x1 < w - 1 && c.y1 < h - 1 && c.px.length >= 4);
+  if (!ok.length) return [];
+  const hs = ok.map(c => c.y1 - c.y0 + 1).sort((a, b) => a - b), H = hs[Math.floor(hs.length * 0.75)];
+  const mids = ok.filter(c => c.y1 - c.y0 + 1 >= H * 0.7).map(c => (c.y0 + c.y1) / 2).sort((a, b) => a - b), ym = mids[mids.length >> 1];
+  return ok.filter(c => {
+    const ch = c.y1 - c.y0 + 1, cw = c.x1 - c.x0 + 1;
+    const tall = ch >= H * 0.55 && ch <= H * 1.3 && Math.abs((c.y0 + c.y1) / 2 - ym) < H * 0.4 && cw < H * 1.2;
+    const under = ch <= H * 0.3 && cw >= H * 0.3 && c.y0 > ym && c.y1 < ym + H * 0.9;
+    c.under = under; return tall || under;
+  }).sort((a, b) => a.x0 - b.x0);
+}
+// keep only the main run of characters, dropping specks separated from it by a wide gap
+function mainRun(gs) {
+  if (gs.length < 2) return gs;
+  const hs = gs.filter(c => !c.under).map(c => c.y1 - c.y0 + 1).sort((a, b) => a - b), H = hs[hs.length >> 1] || 10;
+  const groups = [[gs[0]]];
+  for (let i = 1; i < gs.length; i++) { if (gs[i].x0 - gs[i - 1].x1 > H * 0.9) groups.push([gs[i]]); else groups.at(-1).push(gs[i]); }
+  return groups.sort((a, b) => b.length - a.length)[0];
+}
+const NW = 10, NH = 16;
+function shape(im, c) { // a small normalised bitmap of one character, for grouping identical ones
+  const set = new Set(c.px), cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1, b = new Uint8Array(NW * NH);
+  for (let y = 0; y < NH; y++) for (let x = 0; x < NW; x++)
+    b[y * NW + x] = set.has((c.y0 + Math.floor((y + 0.5) * ch / NH)) * im.w + c.x0 + Math.floor((x + 0.5) * cw / NW)) ? 1 : 0;
+  return { b, ar: cw / ch, hr: 0 };
+}
+const shapeDist = (a, b) => { let d = 0; for (let i = 0; i < a.b.length; i++) d += a.b[i] ^ b.b[i]; return d + Math.abs(a.ar - b.ar) * 40 + Math.abs(a.hr - b.hr) * 40; };
+function renderChar(im, c, S, pad) {
+  const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1, cv = document.createElement('canvas');
+  cv.width = Math.ceil(cw * S) + 2 * pad; cv.height = Math.ceil(ch * S) + 2 * pad;
+  const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.fillStyle = '#000';
+  for (const j of c.px) x.fillRect(pad + (j % im.w - c.x0) * S, pad + (((j / im.w) | 0) - c.y0) * S, Math.max(1, S), Math.max(1, S));
+  return cv;
+}
+function renderLine(im, gs, pad = 20) {
+  const x0 = Math.min(...gs.map(c => c.x0)), x1 = Math.max(...gs.map(c => c.x1)), y0 = Math.min(...gs.map(c => c.y0)), y1 = Math.max(...gs.map(c => c.y1));
+  const cv = document.createElement('canvas'); cv.width = x1 - x0 + 1 + 2 * pad; cv.height = y1 - y0 + 1 + 2 * pad;
+  const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.fillStyle = '#000';
+  for (const c of gs) for (const j of c.px) x.fillRect(pad + j % im.w - x0, pad + ((j / im.w) | 0) - y0, 1, 1);
+  return cv;
+}
+
+// ---------- reading characters (Tesseract) ----------
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+let lineW = null, charW = null;
+async function lineWorker() {
+  lineW ??= (async () => { const w = await Tesseract.createWorker('eng', 1, self.SHOT_TESS || {});
+    await w.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: LETTERS + '_-.' }); return w; })();
+  return lineW;
+}
+async function charWorker() {
+  charW ??= (async () => { const w = await Tesseract.createWorker('eng', 1, self.SHOT_TESS || {});
+    await w.setParameters({ tessedit_pageseg_mode: '10', tessedit_char_whitelist: LETTERS }); return w; })();
+  return charW;
+}
+
+// Group identical-looking characters across many labels, then read a few of each group
+// with Tesseract, one character at a time and as whole labels, and take the majority.
+// samples: [{ im, gs }]. Groups seen fewer than minN times are left unread.
+async function learnCharacters(samples, minN) {
+  const groups = [];
+  const classify = (im, c, learn) => {
+    if (c.under) return '_';
+    const s = shape(im, c); let best = -1, bd = 1e9;
+    for (let i = 0; i < groups.length; i++) { const d = shapeDist(s, groups[i].rep); if (d < bd) { bd = d; best = i; } }
+    if (bd > 18) { if (!learn) return null; groups.push({ rep: s, members: [], n: 0 }); best = groups.length - 1; }
+    if (learn) { const g = groups[best]; g.n++; if (g.members.length < 6) g.members.push({ im, c }); }
+    return best;
+  };
+  for (const s of samples) s.ids = s.gs.map(c => classify(s.im, c, true));
+  const cw = await charWorker(), lw = await lineWorker();
+  for (let gi = 0; gi < groups.length; gi++) {
+    const g = groups[gi], votes = {};
+    if (g.n < minN) { g.label = '?'; continue; }
+    for (const cfgs of [[[1, 12], [1, 40], [2, 12]], [[2, 30], [3, 30], [1, 80], [4, 40], [0.5, 20]]]) {
+      for (const [S, pad] of cfgs) for (const m of g.members.slice(0, 5)) {
+        const { data } = await cw.recognize(renderChar(m.im, m.c, S, pad)); const ch = data.text.trim()[0];
+        if (ch) votes[ch] = (votes[ch] || 0) + 1;
+      }
+      if (Object.keys(votes).length) break;
+    }
+    // second opinion: read whole labels that contain this character
+    const lines = samples.filter(s => s.ids.includes(gi)).slice(0, 6);
+    for (const s of lines) {
+      const { data } = await lw.recognize(renderLine(s.im, s.gs)); const t = data.text.replace(/\s/g, '');
+      if (t.length !== s.ids.length) continue;
+      s.ids.forEach((id, p) => { if (id === gi && !/[OoIl]/.test(t[p])) votes[t[p]] = (votes[t[p]] || 0) + 3; });
+    }
+    const top = Object.entries(votes).sort((a, b) => b[1] - a[1]);
+    g.label = top.length ? top[0][0] : '?';
+  }
+  fixLookalikes(groups, samples);
+  const codeOf = ids => ids.map(i => i === '_' ? '_' : i == null ? '?' : groups[i].label).join('');
+  return { groups, classify, codeOf };
+}
+
+// Read one label character by character (for the preview; the shot finding learns them
+// from the whole video instead). l/I and O between digits become 1 and 0.
+async function readChars(im, gs) {
+  const w = await charWorker(), out = [];
+  for (const c of gs) {
+    if (c.under) { out.push('_'); continue; }
+    let ch = '';
+    for (const [S, pad] of [[1, 12], [1, 40], [2, 12], [2, 30], [3, 30], [1, 80], [4, 40], [0.5, 20], [1.5, 24], [0.75, 16]]) {
+      const { data } = await w.recognize(renderChar(im, c, S, pad)); ch = data.text.trim()[0] || '';
+      if (ch) break;
+    }
+    out.push(ch || '?');
+  }
+  const dig = x => /[0-9]/.test(x || '');
+  return out.map((ch, i) => /^[lI|]$/.test(ch) && (dig(out[i - 1]) || dig(out[i + 1])) ? '1'
+    : /^[Oo]$/.test(ch) && (dig(out[i - 1]) || dig(out[i + 1])) ? '0' : ch).join('');
+}
+
+// ---------- decoding every frame (WebCodecs) ----------
+// Calls onFrame(frame, n) for every frame in display order; n counts from 0.
+async function decodeAll(file, onFrame, progress) {
+  const mp4 = MP4Box.createFile(), queue = [];
+  let track = null, decoder = null, n = 0, failure = null, total = 0;
+  mp4.onError = e => failure = new Error('Could not read this video file: ' + e);
+  mp4.onReady = info => { track = info.videoTracks[0]; };
+  mp4.onSamples = (id, user, samples) => { for (const s of samples) queue.push(s); };
+  const start = async () => {
+    if (!track) throw new Error('No video track in this file.');
+    total = track.nb_samples;
+    const trak = mp4.getTrackById(track.id);
+    let description;
+    for (const e of trak.mdia.minf.stbl.stsd.entries) {
+      const box = e.avcC || e.hvcC || e.vpcC || e.av1C;
+      if (box) { const ds = new DataStream(undefined, 0, DataStream.BIG_ENDIAN); box.write(ds); description = new Uint8Array(ds.buffer, 8); }
+    }
+    const config = { codec: track.codec, codedWidth: track.video.width, codedHeight: track.video.height, description };
+    const sup = await VideoDecoder.isConfigSupported(config);
+    if (!sup.supported) throw new Error(`This browser cannot decode this video (${track.codec}). Convert it to H.264 MP4 and try again.`);
+    decoder = new VideoDecoder({
+      output: f => { try { onFrame(f, n++); } finally { f.close(); } if (n % 30 === 0) progress(n, total); },
+      error: e => failure = e
+    });
+    decoder.configure(config);
+    mp4.setExtractionOptions(track.id, null, { nbSamples: 100 });
+    mp4.start();
+  };
+  const drain = async () => {
+    while (queue.length) {
+      if (failure) throw failure;
+      if (st.stop) throw new Error('Stopped.');
+      while (decoder.decodeQueueSize > 12) await new Promise(r => decoder.addEventListener('dequeue', r, { once: true }));
+      const s = queue.shift();
+      decoder.decode(new EncodedVideoChunk({ type: s.is_sync ? 'key' : 'delta', timestamp: 1e6 * s.cts / s.timescale,
+        duration: 1e6 * s.duration / s.timescale, data: s.data }));
+      mp4.releaseUsedSamples(track.id, s.number + 1);
+    }
+  };
+  const CH = 8 << 20;
+  let started = false;
+  for (let off = 0; off < file.size; off += CH) {
+    const buf = await file.slice(off, off + CH).arrayBuffer(); buf.fileStart = off;
+    mp4.appendBuffer(buf);
+    if (failure) throw failure;
+    if (track && !started) { started = true; await start(); }
+    if (started) await drain();
+  }
+  mp4.flush();
+  if (!started) { started = true; await start(); }
+  await drain();
+  await decoder.flush();
+  decoder.close();
+  if (failure) throw failure;
+  return n;
+}
+
+// ---------- 3. find the shots ----------
+function say(t) { const l = $('log'); l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
+function status(t) { $('status').textContent = t; }
+$('stop').onclick = () => { st.stop = true; };
+$('start').onclick = async () => {
+  st.stop = false; $('log').textContent = '';
+  $('start').disabled = true; $('stop').classList.remove('hide'); $('bar').classList.remove('hide'); setStep(3);
+  $('s4').classList.add('hide');
+  try { await findShots(); }
+  catch (e) { status(e.message); say(e.stack || e.message); }
+  finally { $('start').disabled = false; $('stop').classList.add('hide'); $('bar').classList.add('hide'); }
+};
+
+async function findShots() {
+  const t0 = performance.now(), pol = st.polarity;
+  // pass 1: every 6th frame, find the characters in the box
+  status('Reading the shot number through the video…');
+  const samples = []; let W = 0, H = 0;
+  const frames = await decodeAll(st.file, (f, n) => {
+    if (n % SAMPLE) return;
+    W = f.displayWidth; H = f.displayHeight; if (n === SAMPLE) st.fps = 1e6 * SAMPLE / (f.timestamp - st.t0); if (n === 0) st.t0 = f.timestamp;
+    const im = cropGray(f, W, H), gs = mainRun(glyphs(im, pol));
+    samples.push({ n, im: { w: im.w, h: im.h }, gs });
+  }, (n, t) => { $('bar').value = n / t * 0.6; status(`Reading the shot number… frame ${n} of ${t}`); });
+  say(`Pass 1: ${frames} frames, ${samples.length} read (${((performance.now() - t0) / 1000).toFixed(0)} s)`);
+
+  // group identical characters, then read a few of each group
+  status('Learning the characters…');
+  const { groups, classify, codeOf } = await learnCharacters(samples, 2);
+  say(`Learned ${groups.filter(g => g.n >= 2).length} characters: ${groups.filter(g => g.n >= 2).map(g => g.label).join(' ')}`);
+  const raw = samples.map(s => s.ids.length ? codeOf(s.ids) : null);
+  const codes = smooth(raw);
+
+  // where the code changes between two samples, pin the cut in pass 2
+  // each change: i = first sample showing the new code, p = last sample surely showing the old one
+  const changes = [];
+  for (let i = 1; i < codes.length; i++) {
+    if (codes[i] === codes[i - 1]) continue;
+    if (codes[i] == null && codes[i - 1] != null) { // a short unreadable gap between two shots:
+      let q = i; while (q < codes.length && codes[q] == null) q++; // the cut is somewhere in it
+      if (q < codes.length && q - i <= 3 && codes[q] !== codes[i - 1]) {
+        for (let k = i; k < q; k++) codes[k] = codes[i - 1];
+        changes.push({ i: q, p: i - 1 }); i = q; continue;
+      }
+    }
+    changes.push({ i, p: i - 1 });
+  }
+  const want = new Map(); // frame -> what to do with it
+  for (const c of changes) for (let f = samples[c.p].n + 1; f < samples[c.i].n; f++) want.set(f, 'read');
+  // approximate shots, for the middle frame thumbnails
+  const approx = [];
+  let s0 = 0;
+  for (const i of [...changes.map(c => c.i), codes.length]) { approx.push({ code: codes[s0], a: samples[s0].n, b: i < codes.length ? samples[i].n - 1 : frames - 1 }); s0 = i; }
+  for (const sh of approx) want.set(Math.round((sh.a + sh.b) / 2), (want.get(Math.round((sh.a + sh.b) / 2)) === 'read' ? 'both' : 'thumb'));
+
+  status('Pinning each cut to the exact frame…');
+  const exact = new Map(), thumbs = new Map();
+  const t1 = performance.now();
+  // reads the label of a frame, and keeps a JPEG of it if asked
+  const grab = (wanted, progress) => { const pending = [];
+    return decodeAll(st.file, (f, n) => {
+      const job = wanted.get(n); if (!job) return;
+      const im = cropGray(f, f.displayWidth, f.displayHeight), gs = mainRun(glyphs(im, pol));
+      exact.set(n, gs.length ? codeOf(gs.map(c => classify(im, c, false))) : null);
+      if (job === 'thumb' || job === 'both') {
+        const k = THUMB_W / f.displayWidth, c = new OffscreenCanvas(THUMB_W, Math.round(f.displayHeight * k));
+        c.getContext('2d').drawImage(f, 0, 0, c.width, c.height);
+        pending.push(c.convertToBlob({ type: 'image/jpeg', quality: 0.85 }).then(b => thumbs.set(n, b)));
+      }
+    }, progress).then(() => Promise.all(pending)); };
+  await grab(want, (n, t) => { $('bar').value = 0.6 + n / t * 0.35; status(`Pinning cuts and taking thumbnails… frame ${n} of ${t}`); });
+  say(`Pass 2: ${((performance.now() - t1) / 1000).toFixed(0)} s`);
+
+  const starts = [{ f: 0, code: codes[0] }];
+  if (approx.length !== changes.length + 1) throw new Error('internal: shots out of step');
+  for (const { i, p } of changes) {
+    let cut = samples[i].n; // the sample that already shows the new code
+    for (let f = samples[p].n + 1; f < samples[i].n; f++) {
+      const c = exact.get(f);
+      if (c != null && editDistance(c, codes[i]) < editDistance(c, codes[p])) { cut = f; break; }
+    }
+    starts.push({ f: cut, code: codes[i] });
+  }
+  // A stretch with no readable label stays with the shot before it; at the very start or
+  // end of the video (black leader, slates) it is not a shot.
+  while (starts.length && !starts[0].code) { starts.shift(); approx.shift(); }
+  let videoEnd = frames;
+  while (starts.length && !starts.at(-1).code) { videoEnd = starts.pop().f; approx.pop(); }
+  for (let j = starts.length - 1; j > 0; j--) if (!starts[j].code) { starts.splice(j, 1); approx.splice(j, 1); }
+  st.shots = [];
+  starts.forEach((s, j) => {
+    const end = (j + 1 < starts.length ? starts[j + 1].f : videoEnd) - 1;
+    const ap = approx[j], mid = Math.round((ap.a + ap.b) / 2);
+    const lab = samples.find(x => x.n >= s.f && x.n <= end && x.gs.length);
+    st.shots.push({ code: s.code, frames: end - s.f + 1, first: s.f, last: end, mid, label: lab ? labelURL(lab) : '' });
+  });
+  // The thumbnail must show this shot's own number. Where the first guess of the middle
+  // frame is outside the exact shot, or shows another number, take the exact middle again.
+  const nearest = read => st.shots.reduce((best, o) => editDistance(read, o.code) < editDistance(read, best) ? o.code : best, st.shots[0].code);
+  const showsCode = sh => sh.mid >= sh.first && sh.mid <= sh.last && thumbs.has(sh.mid) &&
+    (exact.get(sh.mid) == null || nearest(exact.get(sh.mid)) === sh.code);
+  const retake = st.shots.filter(sh => !showsCode(sh));
+  if (retake.length) {
+    status(`Retaking ${retake.length} thumbnails from the exact middle of their shots…`);
+    const again = new Map();
+    for (const sh of retake) { sh.mid = Math.round((sh.first + sh.last) / 2); again.set(sh.mid, 'thumb'); }
+    await grab(again, (n, t) => { $('bar').value = 0.95 + n / t * 0.05; });
+  }
+  for (const sh of st.shots) {
+    sh.thumb = thumbs.get(sh.mid);
+    sh.thumbCode = exact.get(sh.mid) ?? null;    // the number read on the thumbnail itself
+  }
+  say(`Thumbnails: ${st.shots.length}, ${retake.length} retaken from the exact middle.`);
+  st.debug = { codes, raw, sampleFrames: samples.map(x => x.n), exact: [...exact],
+    shots: st.shots.map(s => ({ code: s.code, frames: s.frames, first: s.first, mid: s.mid, thumbCode: s.thumbCode })) };
+  showResults();
+  status(`Done in ${((performance.now() - t0) / 1000).toFixed(0)} s: ${st.shots.length} shots.`);
+  $('bar').value = 1;
+}
+
+// l/I/| and 1, O/o and 0 look alike: a character that mostly sits next to digits is a digit
+function fixLookalikes(groups, samples) {
+  const isDigit = i => typeof i === 'number' && /[0-9]/.test(groups[i]?.label || '');
+  groups.forEach((g, gi) => {
+    const to = /^[lI|i]$/.test(g.label) ? '1' : /^[Oo]$/.test(g.label) ? '0' : null;
+    if (!to) return;
+    let digits = 0, other = 0;
+    for (const s of samples) s.ids.forEach((id, p) => {
+      if (id !== gi) return;
+      for (const q of [p - 1, p + 1]) if (q >= 0 && q < s.ids.length) { if (isDigit(s.ids[q])) digits++; else other++; }
+    });
+    if (digits > other) g.label = to;
+  });
+}
+function editDistance(a, b) {
+  a = a || ''; b = b || '';
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+// a picture of the label as read, for checking by eye
+function labelURL(s) { return grayToURL({ w: s.im.w, h: s.im.h, g: glyphMask(s) }, 260); }
+function glyphMask(s) { const g = new Uint8Array(s.im.w * s.im.h); for (const c of s.gs) for (const j of c.px) g[j] = 255; return g; }
+
+// Clean up misread labels in the sampled codes (as in video_shots_to_sheet.py).
+function smooth(codes) {
+  const c = codes.slice();
+  for (let i = 1; i < c.length - 1; i++) if (c[i] !== c[i - 1] && c[i - 1] === c[i + 1]) c[i] = c[i - 1];
+  const len = {}; for (const x of c) if (x) len[x.length] = (len[x.length] || 0) + 1;
+  const usual = +(Object.entries(len).sort((a, b) => b[1] - a[1])[0]?.[0] || 0);
+  for (let i = 0; i < c.length; i++) if (c[i] && (c[i].length < usual * 0.6 || /\?/.test(c[i]) && c[i].replace(/\?/g, '').length < usual * 0.6)) c[i] = null;
+  const runs = [];
+  for (const x of c) { if (runs.length && runs.at(-1)[0] === x) runs.at(-1)[1]++; else runs.push([x, 1]); }
+  runs.forEach((r, i) => {
+    const prev = runs[i - 1]?.[0], next = runs[i + 1]?.[0];
+    // a label read with characters missing (EP01_SH05, P01_SH035) is the neighbour it is part of;
+    // a longer one (EP01_SH037a next to EP01_SH037) is a real shot and stays
+    if (r[0] && r[0].length < usual) { for (const n of [prev, next]) if (n && n !== r[0] && n.includes(r[0])) { r[0] = n; break; } }
+    if (r[0] == null && prev && prev === next) r[0] = prev;
+    else if (r[0] && r[1] <= 2 && prev && next && prev === next && r[0] !== prev) r[0] = prev;
+  });
+  const out = []; for (const [x, n] of runs) for (let k = 0; k < n; k++) out.push(x);
+  return out;
+}
+
+// ---------- 4. results ----------
+function thumbMismatch(sh) { return sh.thumbCode != null && sh.thumbCode !== sh.code && editDistance(sh.thumbCode, sh.code) > 1; }
+
+function showResults() {
+  $('s4').classList.remove('hide'); setStep(4);
+  const len = {}; for (const s of st.shots) len[s.code.length] = (len[s.code.length] || 0) + 1;
+  const usual = +(Object.entries(len).sort((a, b) => b[1] - a[1])[0]?.[0] || 0);
+  const tb = $('rows'); tb.textContent = '';
+  let flagged = 0;
+  st.shots.forEach((sh, i) => {
+    const tr = document.createElement('tr'), why = reasons(sh, usual);
+    if (why.length) { tr.className = 'flag'; flagged++; }
+    const td = () => tr.appendChild(document.createElement('td'));
+    td().textContent = i + 1;
+    const a = td(); if (sh.label) { const im = new Image(); im.className = 'lab'; im.src = sh.label; im.alt = 'Label as read'; a.appendChild(im); }
+    const b = td(), inp = document.createElement('input'); inp.type = 'text'; inp.className = 'shotcode'; inp.value = sh.code; inp.id = 'code-' + i;
+    inp.setAttribute('aria-label', `Shot number of row ${i + 1}`); inp.oninput = () => { sh.code = inp.value.trim(); }; b.appendChild(inp);
+    if (why.length) { const w = document.createElement('span'); w.className = 'why'; w.textContent = why.join(' · '); b.appendChild(w); }
+    const c = td(); c.className = 'frames'; c.textContent = sh.frames;
+    const sm = document.createElement('small'); sm.textContent = `${fmtTime(sh.frames / (st.fps || 24))} · from frame ${sh.first + 1}`; c.appendChild(sm);
+    const d = td(); if (sh.thumb) { const im = new Image(); im.className = 'thumb'; im.src = URL.createObjectURL(sh.thumb); im.alt = 'Thumbnail of ' + sh.code; d.appendChild(im); }
+    const e = td(); if (i > 0) { const btn = document.createElement('button'); btn.className = 'join'; btn.textContent = 'Join to row above';
+      btn.onclick = () => { const up = st.shots[i - 1]; up.frames += sh.frames; up.last = sh.last; st.shots.splice(i, 1); showResults(); }; e.appendChild(btn); }
+    tb.appendChild(tr);
+  });
+  const total = st.shots.reduce((t, s) => t + s.frames, 0);
+  const stats = [[st.shots.length, 'shots'], [total.toLocaleString(), 'frames'], [fmtTime(total / (st.fps || 24)), 'running time'], [flagged, 'to check']];
+  const box = $('stats'); box.textContent = '';
+  stats.forEach(([v, l], k) => { const d = document.createElement('div'); d.className = 'stat' + (k === 3 && flagged ? ' warn' : ''); const b = document.createElement('b'); b.textContent = v;
+    const sp = document.createElement('span'); sp.textContent = l; d.append(b, sp); box.appendChild(d); });
+}
+function reasons(sh, usual) {
+  const r = [];
+  if (/\?/.test(sh.code)) r.push('some characters unreadable');
+  else if (sh.code.length !== usual) r.push('different length from the other shot numbers');
+  if (sh.frames < SAMPLE) r.push('very short shot');
+  if (thumbMismatch(sh)) r.push(`thumbnail reads ${sh.thumbCode}`);
+  return r;
+}
+function finalRows() { // join neighbouring rows with the same shot number
+  const out = [];
+  for (const s of st.shots) { if (out.length && out.at(-1).code === s.code) out.at(-1).frames += s.frames; else out.push({ ...s }); }
+  return out;
+}
+$('copy').onclick = async () => {
+  const t = ['Shot #\tFrame Count', ...finalRows().map(r => `${r.code}\t${r.frames}`)].join('\n');
+  try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy as text', 1500); }
+  catch { $('copy').textContent = 'Copy failed'; }
+};
+$('xlsx').onclick = async () => {
+  const rows = finalRows(), wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Shots');
+  ws.columns = [{ header: 'Shot #', width: 18 }, { header: 'Frame Count', width: 12 }, { header: 'Thumbnail', width: 34 }];
+  ws.getRow(1).font = { bold: true }; ws.views = [{ state: 'frozen', ySplit: 1 }];
+  const cellW = 240, cellH = 135;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i], row = ws.addRow([r.code, r.frames]);
+    row.height = cellH * 0.75; row.alignment = { vertical: 'middle' };
+    if (!r.thumb) continue;
+    const buf = await r.thumb.arrayBuffer(), bmp = await createImageBitmap(r.thumb);
+    const k = Math.min((cellW - 4) / bmp.width, (cellH - 4) / bmp.height);
+    const id = wb.addImage({ buffer: buf, extension: 'jpeg' });
+    ws.addImage(id, { tl: { col: 2.02, row: i + 1.02 }, ext: { width: bmp.width * k, height: bmp.height * k }, editAs: 'oneCell' });
+  }
+  const blob = new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const name = st.file.name.replace(/\.[^.]+$/, '') + ' shots.xlsx';
+  // at a claude.ai link the page saves files through its downloads capability
+  const dl = self.claude?.use ? await self.claude.use('downloads').catch(() => null) : null;
+  if (dl) {
+    try { await dl.save({ filename: name, data: blob }); }
+    catch (e) { if (e?.code !== 'declined') $('xlsx').textContent = 'Download not available here: use Copy as text'; }
+    return;
+  }
+  if (self.claude?.use) { $('xlsx').textContent = 'Download not available here: use Copy as text'; return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+}
+</script>
+</body>
+</html>
