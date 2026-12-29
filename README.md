@@ -2,6 +2,8 @@
 
 Open the page: https://raoswat.github.io/shot-breakdown/
 
+Or install the app for Mac or Windows, which works without internet: [Downloads and install steps](https://github.com/raoswat/shot-breakdown/releases/latest)
+
 It reads the shot number burned into a video and lists every shot with its frame count and a
 thumbnail from the middle of the shot, ready to download as Excel. Use Chrome or Edge on Mac
 or Windows. Everything runs in the browser: the video is never uploaded.
