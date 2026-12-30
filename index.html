@@ -132,6 +132,21 @@ table.nodesc .dcol{display:none}
 #scard.active{border-color:#ffd23f;box-shadow:0 0 0 1px #ffd23f}
 #dcard.active{border-color:#4cc9f0;box-shadow:0 0 0 1px #4cc9f0}
 #starthint:empty{display:none}
+#xprev{width:min(1200px,96vw);max-height:92vh;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);overflow:hidden}
+#xprev[open]{display:flex;flex-direction:column}
+#xprev::backdrop{background:rgba(0,0,0,.7)}
+.xphead{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.xphead h2{margin:0;font-size:20px}.xphead p{margin:2px 0 0;color:var(--dim);font-size:14px}
+.xpbtns{display:flex;gap:8px}
+.xpscroll{overflow:auto;background:#fff}
+table.sheet{border-collapse:collapse;color:#1b1b1b;background:#fff;font:14px/1.35 Calibri,Carlito,"Segoe UI",system-ui,sans-serif}
+.sheet th,.sheet td{border:1px solid #d4d4d4;padding:4px 6px;text-align:left;vertical-align:middle}
+.sheet thead th{background:#f3f3f3;color:#555;font-weight:400;text-align:center;position:sticky;top:0;z-index:1}
+.sheet th.rn{background:#f3f3f3;color:#555;font-weight:400;text-align:center;width:40px;position:sticky;left:0}
+.sheet tr.h td{font-weight:700}
+.sheet td.n{text-align:right}
+.sheet td.d{white-space:pre-wrap;vertical-align:middle}
+.sheet img{display:block;width:236px;height:auto}
 td button.join{font-size:13px;min-height:36px;padding:0 12px;background:transparent;color:var(--dim)}
 td button.join:hover{color:var(--ink)}
 
@@ -204,12 +219,19 @@ td button.join:hover{color:var(--ink)}
   </aside>
 </div>
 
+<dialog id="xprev" aria-labelledby="xptitle">
+  <div class="xphead">
+    <div><h2 id="xptitle">Excel preview</h2><p id="xpinfo"></p></div>
+    <div class="xpbtns"><button id="xpback">Back to edit</button><button id="xpsave" class="go">Download Excel</button></div>
+  </div>
+  <div class="xpscroll"><table class="sheet" id="xpsheet"></table></div>
+</dialog>
 <section id="s4" class="hide">
   <div class="rhead">
     <h2>Shot list</h2>
     <div class="stats" id="stats"></div>
     <button id="copy">Copy as text</button>
-    <button id="xlsx" class="go">Download Excel</button>
+    <button id="xlsx" class="go">Preview Excel</button>
   </div>
   <p class="note">Rows in red need a look: compare the label from the video with the shot number, and click the number to fix it. Neighbouring rows with the same number are joined in the download.</p>
   <div class="scroll"><table id="table">

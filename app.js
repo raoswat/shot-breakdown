@@ -151,7 +151,9 @@ async function readDesc(justDrawn = false) {
   const im = cropGray(src, src.width, src.height, st.dbox);
   $('dcrop').src = grayToURL(im);
   $('dreads').textContent = 'reading…'; $('dreads').className = '';
-  let t = await readText(im);
+  let t;
+  try { t = await readText(im); }
+  catch (e) { if (seq === descSeq) { $('dreads').textContent = 'Could not read this box: ' + e.message; $('dreads').className = 'none'; } return; }
   if (seq !== descSeq) return;
   if (!t && justDrawn) { // drawn on a snapshot without it: show the nearest one that has it
     const order = [...st.snaps.keys()].sort((a, b) => Math.abs(a - st.snapIndex) - Math.abs(b - st.snapIndex));
@@ -167,24 +169,63 @@ async function readDesc(justDrawn = false) {
 async function readText(im) {
   const { w, h, g } = im;
   let best = null;
-  for (const pol of [1, -1]) for (const thr of [140, otsu(g)]) {
-    const on = pol === 1 ? i => g[i] > thr : i => g[i] < thr, keep = textBlobs(im, on);
-    if (keep.n && (!best || keep.score > best.score)) best = keep;
+  // the rows of letters are found on a half-size copy (quicker), then read at full size
+  const sw = w >> 1, shh = h >> 1, sg = new Uint8Array(sw * shh);
+  for (let y = 0; y < shh; y++) for (let xx = 0; xx < sw; xx++) { const j = 2 * y * w + 2 * xx; sg[y * sw + xx] = (g[j] + g[j + 1] + g[j + w] + g[j + w + 1]) >> 2; }
+  const small = { w: sw, h: shh, g: sg };
+  for (const pol of [1, -1]) for (const thr of [...new Set([otsu(sg), 140, pol === 1 ? 200 : 80, pol === 1 ? 230 : 50])]) { // light text on a bright picture needs a high level
+    const on = pol === 1 ? i => sg[i] > thr : i => sg[i] < thr, keep = textBlobs(small, on);
+    if (keep.n && (!best || keep.score > best.score)) best = { ...keep, pol };
   }
   if (!best) return '';
+  // back to full size: the strips, and the letters' pixels (each small pixel is 2 x 2)
+  best.bands = best.bands.map(([y0, y1, x0, x1, px]) => [y0 * 2, y1 * 2 + 1, x0 * 2, x1 * 2 + 1,
+    px.flatMap(i => { const j = 2 * Math.floor(i / sw) * w + 2 * (i % sw); return [j, j + 1, j + w, j + w + 1]; })]);
+  // the reader gets the strips of the box where rows of letters are, as they look (dark text on
+  // light), and nothing of the rest of the picture
   const pad = 24, cv = document.createElement('canvas'); cv.width = w + 2 * pad; cv.height = h + 2 * pad;
   const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height);
   const id = x.getImageData(pad, pad, w, h);
-  for (const j of best.px) { id.data[j * 4] = id.data[j * 4 + 1] = id.data[j * 4 + 2] = 0; }
+  // each strip stretched from its own background (white) to its letters (black)
+  const median = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
+  for (const [y0, y1, x0, x1, px] of best.bands) {
+    const inText = new Set(px), tx = median(px.map(j => g[j])), back = [];
+    for (let y = Math.max(0, y0); y <= Math.min(h - 1, y1); y += 2) for (let xx = Math.max(0, x0); xx <= Math.min(w - 1, x1); xx += 2) if (!inText.has(y * w + xx)) back.push(g[y * w + xx]);
+    const bg = back.length ? median(back) : (best.pol === 1 ? 0 : 255), span = tx - bg || 1;
+    for (let y = Math.max(0, y0); y <= Math.min(h - 1, y1); y++) for (let xx = Math.max(0, x0); xx <= Math.min(w - 1, x1); xx++) {
+      // only text-coloured pixels come out dark: half-way shades (lights, faces) stay light
+      const j = y * w + xx, r = (g[j] - bg) / span, v = Math.round(255 * (1 - Math.min(1, Math.max(0, (r - 0.45) / 0.35))));
+      id.data[j * 4] = id.data[j * 4 + 1] = id.data[j * 4 + 2] = v; }
+  }
   x.putImageData(id, pad, pad);
-  const { data } = await (await textWorker()).recognize(cv);
-  // trim each line, and drop stray marks at its ends (a lone symbol is not part of the text)
-  const junk = /^[^A-Za-z0-9&()#@$%]+$/;
-  return data.text.split('\n').map(l => { const w = l.trim().split(/(\s+)/);
-      while (w.length && (junk.test(w[0]) || !w[0].trim())) w.shift();
-      while (w.length && (junk.test(w.at(-1)) || !w.at(-1).trim())) w.pop();
-      return w.join('').replace(/[™®©°¶§|~^`]+$/g, ''); })
-    .filter(l => /[A-Za-z0-9]/.test(l)).join('\n');
+  const { data } = await (await textWorker()).recognize(cv, {}, { text: true, blocks: true });
+  // keep the words the reader is sure of; a line of only unsure words is picture, not text
+  const out = [];
+  for (const bl of data.blocks || []) for (const pa of bl.paragraphs) for (const ln of pa.lines) {
+    const ws = ln.words.filter(wd => wd.text.trim());
+    // sure: read with confidence, or a real word (letters and digits, 3 or more) where text meets picture
+    const sure = wd => (wd.confidence >= 55 && /[A-Za-z0-9&]/.test(wd.text)) ||
+      (wd.confidence >= 20 && /^[A-Za-z0-9][A-Za-z0-9'-]{1,}[^A-Za-z0-9]{0,3}$/.test(wd.text));
+    let i0 = 0, i1 = ws.length - 1;
+    while (i0 <= i1 && !sure(ws[i0])) i0++;
+    while (i1 >= i0 && !sure(ws[i1])) i1--;
+    // words of one line of text are close together; one far off at either end is the picture
+    const lh = ws.length ? [...ws.map(wd => wd.bbox.y1 - wd.bbox.y0)].sort((a, b) => a - b)[ws.length >> 1] : 0;
+    const far = (a, b) => b.bbox.x0 - a.bbox.x1 > lh * 2.5;
+    for (let moved = true; moved && i0 < i1;) { moved = false;
+      const left = ws.slice(i0, i1 + 1).reduce((t, wd) => t + wd.text.length, 0);
+      if (far(ws[i1 - 1], ws[i1]) && ws[i1].text.length * 2 < left) { i1--; moved = true; while (i1 >= i0 && !sure(ws[i1])) i1--; }
+      else if (far(ws[i0], ws[i0 + 1]) && ws[i0].text.length * 2 < left) { i0++; moved = true; while (i0 <= i1 && !sure(ws[i0])) i0++; } }
+    if (i0 > i1) continue;
+    const kept = ws.slice(i0, i1 + 1);
+    const conf = kept.reduce((t, wd) => t + wd.confidence * wd.text.length, 0) / kept.reduce((t, wd) => t + wd.text.length, 0);
+    if (conf < 65 || (kept.map(wd => wd.text).join('').match(/[A-Za-z0-9]/g) || []).length < 2) continue;
+    // the line as written, with its spaces, from the first word kept to the last
+    const t = ln.text.replace(/\s+$/, ''); let from = 0, start = -1, end = 0;
+    for (const wd of ws.slice(0, i1 + 1)) { const k = t.indexOf(wd.text, from); if (k < 0) continue; if (wd === kept[0]) start = k; from = end = k + wd.text.length; }
+    out.push((start >= 0 ? t.slice(start, end) : kept.map(wd => wd.text).join(' ')).replace(/[^A-Za-z0-9)%&]+$/, '').replace(/^[^A-Za-z0-9(#]+/, ''));
+  }
+  return out.join('\n');
 }
 function otsu(g) {
   const hist = new Array(256).fill(0); for (const v of g) hist[v]++;
@@ -194,6 +235,8 @@ function otsu(g) {
     sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best) { best = v; thr = t; } }
   return thr;
 }
+// The pixels of the text in a box: letters are blobs of about one size standing side by side
+// in rows. Shapes of the picture (lights, faces, a crowd) seldom line up so; they are left out.
 function textBlobs(im, on) {
   const { w, h } = im, lab = new Uint8Array(w * h), blobs = [];
   for (let i = 0; i < w * h; i++) if (on(i) && !lab[i]) {
@@ -202,19 +245,35 @@ function textBlobs(im, on) {
       if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
       for (const k of [x > 0 ? j - 1 : -1, x < w - 1 ? j + 1 : -1, y > 0 ? j - w : -1, y < h - 1 ? j + w : -1])
         if (k >= 0 && !lab[k] && on(k)) { lab[k] = 1; stack.push(k); } }
-    blobs.push({ px, x0, x1, y0, y1 });
+    if (px.length >= 3) blobs.push({ px, x0, x1, y0, y1, bh: y1 - y0 + 1, bw: x1 - x0 + 1 });
   }
-  const ok = blobs.filter(b => b.x0 > 0 && b.y0 > 0 && b.x1 < w - 1 && b.y1 < h - 1 && b.px.length >= 6 &&
-    b.y1 - b.y0 < h * 0.8 && b.x1 - b.x0 < w * 0.5);
-  if (!ok.length) return { n: 0 };
-  const hs = ok.map(b => b.y1 - b.y0 + 1).sort((a, b) => a - b), H = hs[Math.floor(hs.length * 0.7)];
-  const letters = ok.filter(b => b.y1 - b.y0 + 1 >= H * 0.6 && b.y1 - b.y0 + 1 <= H * 1.6);
-  // a small mark (, . - ') counts only on a line of letters, close to one: not a speck in the picture
-  const near = b => letters.some(l => b.y0 >= l.y0 - H * 0.3 && b.y1 <= l.y1 + H * 0.45 && b.x0 <= l.x1 + H * 0.7 && b.x1 >= l.x0 - H * 0.7);
-  const chars = ok.filter(b => { const bh = b.y1 - b.y0 + 1; return (bh >= H * 0.6 && bh <= H * 1.6) || (bh < H * 0.6 && near(b)); });
-  const big = letters.length; // letters of one size: text
-  const px = chars.flatMap(b => b.px);
-  return { n: chars.length, px, score: big - Math.abs(chars.length - big) * 0.2 };
+  const inside = blobs.filter(b => b.x0 > 0 && b.y0 > 0 && b.x1 < w - 1 && b.y1 < h - 1);
+  // letter-sized blobs: not tiny, not wider than tall by much, not a solid disc or block
+  const cand = inside.filter(b => b.bh >= 5 && b.bh < h * 0.8 && b.bw <= b.bh * 1.6 &&
+    (b.px.length / (b.bw * b.bh) <= 0.72 || b.bw <= b.bh * 0.35));
+  cand.sort((a, b) => a.x0 - b.x0);
+  const up = cand.map((_, i) => i), root = i => up[i] === i ? i : (up[i] = root(up[i]));
+  const hs0 = cand.map(b => b.bh).sort((a, b) => a - b), maxH = hs0.length ? hs0[Math.floor(hs0.length * 0.95)] : 0;
+  for (let i = 0; i < cand.length; i++) { const a = cand[i];
+    for (let j = i + 1; j < cand.length && cand[j].x0 <= a.x1 + maxH; j++) { const b = cand[j];
+      const big = Math.max(a.bh, b.bh), small = Math.min(a.bh, b.bh);
+      const overlap = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) + 1, gap = b.x0 - a.x1;
+      if (small >= big * 0.55 && overlap >= small * 0.5 && gap <= big * 0.9) up[root(j)] = root(i); } }
+  const rows = new Map(); cand.forEach((b, i) => { const r = root(i); if (!rows.has(r)) rows.set(r, []); rows.get(r).push(b); });
+  const lines = [...rows.values()].filter(r => {
+    if (r.length < 3) return false;
+    const hs = r.map(b => b.bh).sort((a, b) => a - b);
+    return hs[Math.floor(hs.length * 0.8)] <= hs[Math.floor(hs.length * 0.2)] * 2.2; // one size of letter
+  });
+  if (!lines.length) return { n: 0 };
+  const letters = lines.flat();
+  // each row of letters, with room above and below for accents, descenders and line spacing
+  // (and a little to each side: letters touching the picture are not in the row, but are in the strip)
+  const bands = lines.map(r => { const y0 = Math.min(...r.map(b => b.y0)), y1 = Math.max(...r.map(b => b.y1)), hh = y1 - y0 + 1;
+    return [Math.round(y0 - hh * 0.3), Math.round(y1 + hh * 0.3), Math.round(Math.min(...r.map(b => b.x0)) - hh * 3), Math.round(Math.max(...r.map(b => b.x1)) + hh * 3), r.flatMap(b => b.px)]; }).sort((a, b) => a[0] - b[0]);
+  const merged = []; for (const b of bands) { const m = merged.at(-1);
+    if (m && b[0] <= m[1]) { m[1] = Math.max(m[1], b[1]); m[2] = Math.min(m[2], b[2]); m[3] = Math.max(m[3], b[3]); m[4] = m[4].concat(b[4]); } else merged.push(b); }
+  return { n: letters.length, bands: merged, score: letters.length };
 }
 let textW = null;
 async function textWorker() {
@@ -229,9 +288,14 @@ async function readDescriptions(shots, ims, progress) {
     // the same words read on most frames win; of their readings, the one with the fewest odd marks
     const reads = []; for (const n of frames) reads.push(await readText(ims.get(n)));
     const key = t => t.replace(/[^A-Za-z0-9]/g, '').toUpperCase(), odd = t => (t.match(/[^A-Za-z0-9 \n&\-.,'\/()]/g) || []).length;
-    const votes = new Map(); for (const t of reads) votes.set(key(t), (votes.get(key(t)) || 0) + 1);
-    const win = [...votes].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0]?.[0];
-    sh.desc = reads.filter(t => key(t) === win).sort((a, b) => odd(a) - odd(b) || a.length - b.length)[0] || '';
+    // (a frame where nothing could be read does not outvote one that was)
+    const said = reads.filter(t => key(t)), votes = new Map(); for (const t of said) votes.set(key(t), (votes.get(key(t)) || 0) + 1);
+    // a part of the line read on one frame ("OUT SIGNBOARD 2") also speaks for the whole line read on another
+    // (and a line read with picture bits stuck to it speaks for the line without them)
+    const score = k => votes.get(k) + 0.5 * [...votes].reduce((t, [o, n]) => t + (o !== k && (k.includes(o) || o.includes(k)) ? n : 0), 0);
+    const win = [...votes.keys()].sort((a, b) => score(b) - score(a) || b.length - a.length)[0];
+    const spell = new Map(); for (const t of said.filter(t => key(t) === win)) spell.set(t, (spell.get(t) || 0) + 1);
+    sh.desc = [...spell].sort((a, b) => b[1] - a[1] || odd(a[0]) - odd(b[0]) || b[0].length - a[0].length)[0]?.[0] || '';
     progress(k + 1, shots.length);
   }
 }
@@ -548,8 +612,19 @@ async function findShots() {
   const spelling = new Map(); // code without spaces -> {spelled: count}
   for (const c of raw0) if (c) { const k = c.replace(/ /g, ''), m = spelling.get(k) || {}; m[c] = (m[c] || 0) + 1; spelling.set(k, m); }
   const canon = c => { if (!c) return c; const m = spelling.get(c.replace(/ /g, '')); return m ? Object.entries(m).sort((a, b) => b[1] - a[1])[0][0] : c; };
-  const raw = raw0.map(canon);
+  // A reading is a shot number only if it looks like one: mostly readable, and about as long as
+  // the usual one. Specks or a title graphic in the box ("?I") are no shot number.
+  const len = c => (c.match(/[A-Za-z0-9]/g) || []).length, lens = {};
+  for (const c of raw0) if (c && !/\?/.test(c)) lens[len(c)] = (lens[len(c)] || 0) + 1;
+  const usualLen = +(Object.entries(lens).sort((a, b) => b[1] - a[1])[0]?.[0] || 0);
+  const raw = raw0.map(c => c && len(c) >= Math.max(3, usualLen * 0.6) ? canon(c) : null);
   const codes = smooth(raw);
+  // a stretch without a number inside one shot (a flash) is that shot; between two shots it is no shot
+  for (let i = 1; i < codes.length; i++) if (codes[i] == null && codes[i - 1] != null) {
+    let q = i; while (q < codes.length && codes[q] == null) q++;
+    if (q < codes.length && codes[q] === codes[i - 1]) for (let k = i; k < q; k++) codes[k] = codes[q];
+    i = q;
+  }
 
   // where the code changes between two samples, pin the cut in pass 2
   // each change: i = first sample showing the new code, p = last sample surely showing the old one
@@ -573,7 +648,7 @@ async function findShots() {
   for (const i of [...changes.map(c => c.i), codes.length]) { approx.push({ code: codes[s0], a: samples[s0].n, b: i < codes.length ? samples[i].n - 1 : frames - 1 }); s0 = i; }
   for (const sh of approx) want.set(Math.round((sh.a + sh.b) / 2), (want.get(Math.round((sh.a + sh.b) / 2)) === 'read' ? 'both' : 'thumb'));
   const dbox = st.dbox, descWant = new Set(), descIms = new Map();
-  if (dbox) for (const sh of approx) for (const q of [0.25, 0.5, 0.75]) descWant.add(Math.round(sh.a + (sh.b - sh.a) * q));
+  if (dbox) for (const sh of approx) for (const q of [0.15, 0.32, 0.5, 0.68, 0.85]) descWant.add(Math.round(sh.a + (sh.b - sh.a) * q));
   for (const n of descWant) if (!want.has(n)) want.set(n, 'desc');
 
   status('Pinning each cut to the exact frame…');
@@ -613,20 +688,17 @@ async function findShots() {
     else if (firstNew >= 0) cut = firstNew;
     starts.push({ f: cut, code: codes[i] });
   }
-  // A stretch with no readable label stays with the shot before it; at the very start or
-  // end of the video (black leader, slates) it is not a shot.
-  while (starts.length && !starts[0].code) { starts.shift(); approx.shift(); }
-  let videoEnd = frames;
-  while (starts.length && !starts.at(-1).code) { videoEnd = starts.pop().f; approx.pop(); }
-  for (let j = starts.length - 1; j > 0; j--) if (!starts[j].code) { starts.splice(j, 1); approx.splice(j, 1); }
+  // Frames with no shot number in the box (black leader, title cards, slates) are no shot:
+  // they end the shot before them and are counted in none.
   st.shots = [];
-  if (!starts.length) throw new Error('No shot numbers found in the box in this video. Check the box is around the shot number (‹ › to look at other snapshots), then Start again.');
   starts.forEach((s, j) => {
-    const end = (j + 1 < starts.length ? starts[j + 1].f : videoEnd) - 1;
+    if (!s.code) return;
+    const end = (j + 1 < starts.length ? starts[j + 1].f : frames) - 1;
     const ap = approx[j], mid = Math.round((ap.a + ap.b) / 2);
     const lab = samples.find(x => x.n >= s.f && x.n <= end && x.gs.length);
     st.shots.push({ code: s.code, frames: end - s.f + 1, first: s.f, last: end, mid, label: lab ? labelURL(lab) : '' });
   });
+  if (!st.shots.length) throw new Error('No shot numbers found in the box in this video. Check the box is around the shot number (‹ › to look at other snapshots), then Start again.');
   // The thumbnail must show this shot's own number. Where the first guess of the middle
   // frame is outside the exact shot, or shows another number, take the exact middle again.
   const nearest = read => st.shots.reduce((best, o) => editDistance(read, o.code) < editDistance(read, best) ? o.code : best, st.shots[0].code);
@@ -795,8 +867,31 @@ $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy as text', 1500); }
   catch { $('copy').textContent = 'Copy failed'; }
 };
-$('xlsx').onclick = async () => {
+// the sheet as it will be saved: the same rows and columns, before anything is downloaded
+$('xlsx').onclick = () => {
   if (!st.shots.length) return;
+  const rows = finalRows(), t = $('xpsheet'); t.textContent = '';
+  const cols = ['A', 'B', 'C', ...(st.withDesc ? ['D'] : [])], widths = [130, 90, 248, 330];
+  const head = t.createTHead().insertRow(); head.appendChild(document.createElement('th'));
+  cols.forEach((c, k) => { const th = document.createElement('th'); th.textContent = c; th.style.minWidth = widths[k] + 'px'; head.appendChild(th); });
+  const body = t.createTBody();
+  const line = (n, cells, cls) => { const tr = body.insertRow(); if (cls) tr.className = cls;
+    const th = document.createElement('th'); th.className = 'rn'; th.textContent = n; tr.appendChild(th);
+    cells.forEach(c => { const td = tr.insertCell(); if (c && c.nodeType) td.appendChild(c); else if (c != null) td.textContent = c; }); return tr; };
+  line(1, ['Shot #', 'Frame Count', 'Thumbnail', ...(st.withDesc ? ['Description'] : [])], 'h');
+  rows.forEach((r, i) => {
+    let im = null; if (r.thumb) { im = new Image(); im.src = thumbURL(r.thumb); im.alt = 'Thumbnail of ' + r.code; }
+    const tr = line(i + 2, [r.code, r.frames, im, ...(st.withDesc ? [r.desc || ''] : [])]);
+    tr.cells[2].className = 'n'; if (st.withDesc) tr.cells[4].className = 'd';
+  });
+  const joined = st.shots.length - rows.length;
+  $('xpinfo').textContent = `${rows.length} shots${joined ? ` (${joined} neighbouring rows with the same number joined)` : ''} · saved as “${st.file.name.replace(/\.[^.]+$/, '')} shots.xlsx”`;
+  $('xprev').showModal(); $('xpsave').focus();
+};
+$('xpback').onclick = () => $('xprev').close();
+$('xpsave').onclick = async () => {
+  if (!st.shots.length) return;
+  $('xprev').close();
   const rows = finalRows(), wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Shots');
   ws.columns = [{ header: 'Shot #', width: 18 }, { header: 'Frame Count', width: 12 }, { header: 'Thumbnail', width: 34 },
     ...(st.withDesc ? [{ header: 'Description', width: 44 }] : [])];
@@ -826,6 +921,7 @@ $('xlsx').onclick = async () => {
 // (The original file on the computer's disk is the person's own; a web page cannot delete it.)
 function removeVideo(message) {
   st.stop = true; forgetResults();
+  $('xpsheet').textContent = ''; if ($('xprev').open) $('xprev').close();
   st.file = null; st.snaps = []; st.snapIndex = 0; st.box = null; st.dbox = null; st.preview = null; st.withDesc = false;
   updateStart();
   $('dsome').classList.add('hide'); $('dnone').classList.remove('hide'); $('dcrop').removeAttribute('src'); setMode('shot');
