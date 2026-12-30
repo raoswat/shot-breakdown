@@ -1,7 +1,7 @@
 // Lets the installed app work without internet. It keeps a copy of the app's own files only:
 // never a video, snapshot, thumbnail or result (those never pass through here: they are
 // read from the computer straight into the page's memory).
-const VERSION = 'shot-breakdown-v9';
+const VERSION = 'shot-breakdown-v10';
 const FILES = ['./', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png',
   'lib/mp4box.all.min.js', 'lib/tesseract.min.js', 'lib/exceljs.min.js', 'lib/worker.min.js',
   'lib/tesseract-core-simd-lstm.wasm.js', 'lib/tesseract-core-lstm.wasm.js', 'lib/eng.traineddata.gz'];
