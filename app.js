@@ -99,7 +99,7 @@ async function readBox() {
     const snaps = st.snaps.map(c => { const m = cropGray(c, c.width, c.height); return { im: m, gs: mainRun(glyphs(m, st.polarity)) }; });
     const learned = await learnCharacters(snaps, 1);
     if (seq !== readSeq) return;
-    st.preview = { key, codes: snaps.map(x => x.gs.length ? learned.codeOf(x.ids) : '') };
+    st.preview = { key, codes: snaps.map(x => x.gs.length ? learned.codeOf(x.ids, x.gs) : '') };
   }
   const t = st.preview.codes[st.snapIndex] || '';
   if (t.replace(/\?/g, '')) $('reads').textContent = t; else none();
@@ -167,19 +167,63 @@ function mainRun(gs) {
   for (let i = 1; i < gs.length; i++) { if (gs[i].x0 - gs[i - 1].x1 > H * 0.9) groups.push([gs[i]]); else groups.at(-1).push(gs[i]); }
   return groups.sort((a, b) => b.length - a.length)[0];
 }
-const NW = 10, NH = 16;
+// Where the label has a space: a gap clearly wider than the usual gap between letters.
+// Returns the set of i with a space between gs[i] and gs[i + 1].
+function spacesOf(gs) {
+  const sp = new Set(); if (gs.length < 3) return sp;
+  const hs = gs.filter(c => !c.under).map(c => c.y1 - c.y0 + 1).sort((a, b) => a - b), H = hs[hs.length >> 1] || 10;
+  const ws = gs.filter(c => !c.under).map(c => c.x1 - c.x0 + 1).sort((a, b) => a - b), Wm = ws[ws.length >> 1] || H / 2;
+  const raw = gs.slice(1).map((c, i) => c.under || gs[i].under ? null : c.x0 - gs[i].x1 - 1);
+  const known = raw.filter(g => g != null).sort((a, b) => a - b), usual = known[Math.floor(known.length * 0.4)] ?? 0;
+  // In fonts where every character has a slot of the same width, a narrow one (1, I) leaves
+  // wide gaps beside it that are not spaces: take that padding off before judging a gap.
+  const pad = c => Math.max(0, (Wm - (c.x1 - c.x0 + 1)) / 2);
+  raw.forEach((g, i) => {
+    if (g == null) return;
+    const adj = g - pad(gs[i]) - pad(gs[i + 1]);
+    if (adj - usual > H * 0.08 && adj > usual * 1.8) sp.add(i);
+  });
+  return sp;
+}
+const NW = 14, NH = 22; // a 10x16 grid could not tell Impact's 6 from its 0
 function shape(im, c) { // a small normalised bitmap of one character, for grouping identical ones
   const set = new Set(c.px), cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1, b = new Uint8Array(NW * NH);
   for (let y = 0; y < NH; y++) for (let x = 0; x < NW; x++)
     b[y * NW + x] = set.has((c.y0 + Math.floor((y + 0.5) * ch / NH)) * im.w + c.x0 + Math.floor((x + 0.5) * cw / NW)) ? 1 : 0;
-  return { b, ar: cw / ch, hr: 0 };
+  return { b, ar: cw / ch, hr: 0, holes: holesOf(set, c, im.w) };
 }
-const shapeDist = (a, b) => { let d = 0; for (let i = 0; i < a.b.length; i++) d += a.b[i] ^ b.b[i]; return d + Math.abs(a.ar - b.ar) * 40 + Math.abs(a.hr - b.hr) * 40; };
-function renderChar(im, c, S, pad) {
-  const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1, cv = document.createElement('canvas');
+// The enclosed holes of a character, in any font: R has one at the top and H none, 6 one low
+// down and 0 a tall one, G none and 0 one, B two. Returns [{ y, h }] (centre, height; 0..1).
+function holesOf(set, c, imw) {
+  const W = c.x1 - c.x0 + 1, H = c.y1 - c.y0 + 1, w = W + 2, h = H + 2; // a blank border all round
+  const ink = new Uint8Array(w * h), seen = new Uint8Array(w * h);
+  for (const j of set) ink[(Math.floor(j / imw) - c.y0 + 1) * w + (j % imw - c.x0 + 1)] = 1;
+  const fill = start => { const st = [start]; seen[start] = 1; let n = 0, y0 = h, y1 = 0;
+    while (st.length) { const i = st.pop(), x = i % w, y = (i / w) | 0; n++; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x > 0 && !seen[i - 1] && !ink[i - 1]) { seen[i - 1] = 1; st.push(i - 1); }
+      if (x < w - 1 && !seen[i + 1] && !ink[i + 1]) { seen[i + 1] = 1; st.push(i + 1); }
+      if (y > 0 && !seen[i - w] && !ink[i - w]) { seen[i - w] = 1; st.push(i - w); }
+      if (y < h - 1 && !seen[i + w] && !ink[i + w]) { seen[i + w] = 1; st.push(i + w); } }
+    return { n, y0, y1 }; };
+  fill(0); // the outside
+  const holes = [];
+  for (let i = 0; i < w * h; i++) if (!seen[i] && !ink[i]) holes.push(fill(i));
+  return holes.filter(o => o.n >= W * H * 0.012).sort((a, b) => a.y0 - b.y0)
+    .map(o => ({ y: ((o.y0 + o.y1) / 2 - 1) / H, h: (o.y1 - o.y0 + 1) / H }));
+}
+const shapeDist = (a, b) => { let d = 0; for (let i = 0; i < a.b.length; i++) d += a.b[i] ^ b.b[i];
+  d += Math.abs(a.ar - b.ar) * 40 + Math.abs(a.hr - b.hr) * 40;
+  if (a.holes.length !== b.holes.length) return d + 60; // a different number of holes: a different character
+  a.holes.forEach((o, i) => { const q = b.holes[i]; d += Math.abs(o.y - q.y) * 80 + Math.abs(o.h - q.h) * 80; });
+  return d; };
+// One character on white, drawn within the height of its line (ly0..ly1) so that a short
+// letter stays short: a lowercase a cropped on its own looks like a d.
+function renderChar(im, c, S, pad, ly0 = c.y0, ly1 = c.y1) {
+  const top = Math.min(ly0, c.y0), bot = Math.max(ly1, c.y1);
+  const cw = c.x1 - c.x0 + 1, ch = bot - top + 1, cv = document.createElement('canvas');
   cv.width = Math.ceil(cw * S) + 2 * pad; cv.height = Math.ceil(ch * S) + 2 * pad;
   const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.fillStyle = '#000';
-  for (const j of c.px) x.fillRect(pad + (j % im.w - c.x0) * S, pad + (((j / im.w) | 0) - c.y0) * S, Math.max(1, S), Math.max(1, S));
+  for (const j of c.px) x.fillRect(pad + (j % im.w - c.x0) * S, pad + (((j / im.w) | 0) - top) * S, Math.max(1, S), Math.max(1, S));
   return cv;
 }
 function renderLine(im, gs, pad = 20) {
@@ -212,38 +256,54 @@ async function charWorker() {
 // samples: [{ im, gs }]. Groups seen fewer than minN times are left unread.
 async function learnCharacters(samples, minN) {
   const groups = [];
-  const classify = (im, c, learn) => {
+  const classify = (im, c, learn, line) => {
     if (c.under) return '_';
     const s = shape(im, c); let best = -1, bd = 1e9;
     for (let i = 0; i < groups.length; i++) { const d = shapeDist(s, groups[i].rep); if (d < bd) { bd = d; best = i; } }
-    if (bd > 18) { if (!learn) return null; groups.push({ rep: s, members: [], n: 0 }); best = groups.length - 1; }
-    if (learn) { const g = groups[best]; g.n++; if (g.members.length < 6) g.members.push({ im, c }); }
+    if (bd > 22) { if (!learn) return null; groups.push({ rep: s, members: [], n: 0 }); best = groups.length - 1; }
+    if (learn) { const g = groups[best]; g.n++; if (g.members.length < 6) g.members.push({ im, c, ly0: line?.ly0 ?? c.y0, ly1: line?.ly1 ?? c.y1 }); }
     return best;
   };
-  for (const s of samples) s.ids = s.gs.map(c => classify(s.im, c, true));
+  for (const s of samples) {
+    const tall = s.gs.filter(c => !c.under), hs = tall.map(c => c.y1 - c.y0 + 1).sort((a, b) => a - b), Hl = hs[Math.floor(hs.length * 0.75)] || 0;
+    const caps = tall.filter(c => c.y1 - c.y0 + 1 >= Hl * 0.9); // the line's full-height characters
+    s.ly0 = caps.length ? Math.min(...caps.map(c => c.y0)) : 0; s.ly1 = caps.length ? Math.max(...caps.map(c => c.y1)) : 0;
+    s.ids = s.gs.map(c => classify(s.im, c, true, s));
+  }
   const cw = await charWorker(), lw = await lineWorker();
-  for (let gi = 0; gi < groups.length; gi++) {
-    const g = groups[gi], votes = {};
-    if (g.n < minN) { g.label = '?'; continue; }
+  for (let gi = 0; gi < groups.length; gi++) { // each group, one character at a time
+    const g = groups[gi]; g.v = {};
+    if (g.n < minN) continue;
     for (const cfgs of [[[1, 12], [1, 40], [2, 12]], [[2, 30], [3, 30], [1, 80], [4, 40], [0.5, 20]]]) {
       for (const [S, pad] of cfgs) for (const m of g.members.slice(0, 5)) {
-        const { data } = await cw.recognize(renderChar(m.im, m.c, S, pad)); const ch = data.text.trim()[0];
-        if (ch) votes[ch] = (votes[ch] || 0) + 1;
+        const { data } = await cw.recognize(renderChar(m.im, m.c, S, pad, m.ly0, m.ly1)); const ch = data.text.trim()[0];
+        if (ch) g.v[ch] = (g.v[ch] || 0) + 1;
       }
-      if (Object.keys(votes).length) break;
+      if (Object.keys(g.v).length) break;
     }
-    // second opinion: read whole labels that contain this character
-    const lines = samples.filter(s => s.ids.includes(gi)).slice(0, 6);
-    for (const s of lines) {
-      const { data } = await lw.recognize(renderLine(s.im, s.gs)); const t = data.text.replace(/\s/g, '');
-      if (t.length !== s.ids.length) continue;
-      s.ids.forEach((id, p) => { if (id === gi && !/[OoIl]/.test(t[p])) votes[t[p]] = (votes[t[p]] || 0) + 3; });
-    }
-    const top = Object.entries(votes).sort((a, b) => b[1] - a[1]);
-    g.label = top.length ? top[0][0] : '?';
   }
+  // second opinion: whole labels, lined up with what the characters read so far, so that one
+  // character more or less in the reading (a dropped _) does not lose the rest
+  const best = g => Object.entries(g.v).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '?';
+  const lines = new Set();
+  groups.forEach((g, gi) => { if (g.n >= minN) samples.filter(s => s.ids.includes(gi)).slice(0, 6).forEach(s => lines.add(s)); });
+  for (const s of lines) {
+    const { data } = await lw.recognize(renderLine(s.im, s.gs)); const t = data.text.replace(/\s/g, '');
+    const guess = s.ids.map(i => i === '_' ? '_' : i == null ? '?' : best(groups[i])).join('');
+    for (const [p, q] of align(guess, t)) {
+      const id = s.ids[p]; if (typeof id !== 'number' || /[OoIl]/.test(t[q])) continue;
+      const g = groups[id]; if (g.n >= minN) g.v[t[q]] = (g.v[t[q]] || 0) + 3;
+    }
+  }
+  for (const g of groups) {
+    if (g.n < minN) { g.label = '?'; continue; }
+    g.votes = Object.entries(g.v).sort((a, b) => b[1] - a[1]);
+    g.label = g.votes.length ? g.votes[0][0] : '?';
+  }
+  distinctLabels(groups);
   fixLookalikes(groups, samples);
-  const codeOf = ids => ids.map(i => i === '_' ? '_' : i == null ? '?' : groups[i].label).join('');
+  const codeOf = (ids, gs) => { const sp = gs ? spacesOf(gs) : new Set();
+    return ids.map((i, k) => (i === '_' ? '_' : i == null ? '?' : groups[i].label) + (sp.has(k) ? ' ' : '')).join(''); };
   return { groups, classify, codeOf };
 }
 
@@ -352,7 +412,11 @@ async function findShots() {
   status('Learning the characters…');
   const { groups, classify, codeOf } = await learnCharacters(samples, 2);
   say(`Learned ${groups.filter(g => g.n >= 2).length} characters: ${groups.filter(g => g.n >= 2).map(g => g.label).join(' ')}`);
-  const raw = samples.map(s => s.ids.length ? codeOf(s.ids) : null);
+  const raw0 = samples.map(s => s.ids.length ? codeOf(s.ids, s.gs) : null);
+  const spelling = new Map(); // code without spaces -> {spelled: count}
+  for (const c of raw0) if (c) { const k = c.replace(/ /g, ''), m = spelling.get(k) || {}; m[c] = (m[c] || 0) + 1; spelling.set(k, m); }
+  const canon = c => { if (!c) return c; const m = spelling.get(c.replace(/ /g, '')); return m ? Object.entries(m).sort((a, b) => b[1] - a[1])[0][0] : c; };
+  const raw = raw0.map(canon);
   const codes = smooth(raw);
 
   // where the code changes between two samples, pin the cut in pass 2
@@ -385,7 +449,7 @@ async function findShots() {
     return decodeAll(st.file, (f, n) => {
       const job = wanted.get(n); if (!job) return;
       const im = cropGray(f, f.displayWidth, f.displayHeight), gs = mainRun(glyphs(im, pol));
-      exact.set(n, gs.length ? codeOf(gs.map(c => classify(im, c, false))) : null);
+      exact.set(n, gs.length ? canon(codeOf(gs.map(c => classify(im, c, false)), gs)) : null);
       if (job === 'thumb' || job === 'both') {
         const k = THUMB_W / f.displayWidth, c = new OffscreenCanvas(THUMB_W, Math.round(f.displayHeight * k));
         c.getContext('2d').drawImage(f, 0, 0, c.width, c.height);
@@ -442,7 +506,11 @@ async function findShots() {
     sh.thumbCode = exact.get(sh.mid) ?? null;    // the number read on the thumbnail itself
   }
   say(`Thumbnails: ${st.shots.length}, ${retake.length} retaken from the exact middle.`);
+  const geo = x => x.gs.map(c => [c.x0, c.x1, c.y1 - c.y0 + 1, c.under ? 1 : 0]);
   st.debug = { codes, raw, sampleFrames: samples.map(x => x.n), exact: [...exact],
+    geometry: samples.filter(x => x.gs.length).filter((_, k) => k % 25 === 0).map(x => ({ n: x.n, code: codeOf(x.ids, x.gs), g: geo(x) })),
+    groups: groups.map(g => ({ label: g.label, n: g.n, votes: g.votes })),
+    groupDist: groups.map(a => groups.map(b => Math.round(shapeDist(a.rep, b.rep)))),
     shots: st.shots.map(s => ({ code: s.code, frames: s.frames, first: s.first, mid: s.mid, thumbCode: s.thumbCode })) };
   showResults();
   status(`Done in ${((performance.now() - t0) / 1000).toFixed(0)} s: ${st.shots.length} shots.`);
@@ -450,6 +518,23 @@ async function findShots() {
 }
 
 // l/I/| and 1, O/o and 0 look alike: a character that mostly sits next to digits is a digit
+// Two groups that look clearly different are different characters (6 and 0, G and 0, C and G).
+// Where two share a label, the one with the weaker claim to it takes its next reading.
+function distinctLabels(groups) {
+  for (let round = 0; round < 3; round++) {
+    let changed = false;
+    const read = groups.filter(g => g.votes?.length && g.label !== '?');
+    for (const a of read) for (const b of read) {
+      if (a === b || a.label !== b.label || shapeDist(a.rep, b.rep) < 34) continue;
+      const share = g => (g.votes.find(v => v[0] === g.label)?.[1] || 0) / g.votes.reduce((t, v) => t + v[1], 0);
+      const weak = share(a) * a.n < share(b) * b.n ? a : b;
+      const used = new Set(read.filter(g => g !== weak && shapeDist(g.rep, weak.rep) >= 34).map(g => g.label));
+      const next = weak.votes.find(v => !used.has(v[0]));
+      if (next && next[0] !== weak.label) { weak.label = next[0]; changed = true; }
+    }
+    if (!changed) break;
+  }
+}
 function fixLookalikes(groups, samples) {
   const isDigit = i => typeof i === 'number' && /[0-9]/.test(groups[i]?.label || '');
   groups.forEach((g, gi) => {
@@ -462,6 +547,18 @@ function fixLookalikes(groups, samples) {
     });
     if (digits > other) g.label = to;
   });
+}
+// Pairs [i, j] of a[i] and b[j] lined up by the fewest edits (matches and substitutions).
+function align(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => i === 0 ? j : j === 0 ? i : 0));
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  const out = []; let i = a.length, j = b.length;
+  while (i > 0 && j > 0) {
+    if (d[i][j] === d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) { out.push([i - 1, j - 1]); i--; j--; }
+    else if (d[i][j] === d[i - 1][j] + 1) i--; else j--;
+  }
+  return out.reverse();
 }
 function editDistance(a, b) {
   a = a || ''; b = b || '';
