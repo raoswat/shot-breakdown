@@ -658,7 +658,10 @@ $('xlsx').onclick = async () => {
     const buf = await r.thumb.arrayBuffer(), bmp = await createImageBitmap(r.thumb);
     const k = Math.min((cellW - 4) / bmp.width, (cellH - 4) / bmp.height);
     const id = wb.addImage({ buffer: buf, extension: 'jpeg' });
-    ws.addImage(id, { tl: { col: 2.02, row: i + 1.02 }, ext: { width: bmp.width * k, height: bmp.height * k }, editAs: 'oneCell' });
+    // anchored by both corners inside its cell: the standard form (a one-corner anchor with
+    // editAs is outside the file format, and stricter programs drop such pictures)
+    const iw = bmp.width * k, ih = bmp.height * k;
+    ws.addImage(id, { tl: { col: 2 + 2 / cellW, row: i + 1 + 2 / cellH }, br: { col: 2 + (2 + iw) / cellW, row: i + 1 + (2 + ih) / cellH }, editAs: 'oneCell' });
   }
   const blob = new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const name = st.file.name.replace(/\.[^.]+$/, '') + ' shots.xlsx';
