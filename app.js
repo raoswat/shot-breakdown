@@ -102,7 +102,7 @@ async function readBox() {
     st.preview = { key, codes: snaps.map(x => x.gs.length ? learned.codeOf(x.ids, x.gs) : '') };
   }
   const t = st.preview.codes[st.snapIndex] || '';
-  if (t.replace(/\?/g, '')) $('reads').textContent = t; else none();
+  if (/[A-Za-z0-9]/.test(t)) $('reads').textContent = t; else none(); // a stray speck is not a label
 }
 
 // ---------- image helpers ----------
@@ -687,7 +687,12 @@ function removeVideo(message) {
 }
 
 // Installable and usable offline (served over https only; the desktop app has its own files)
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+  // a newer version took over: show it, unless a video is open (never lose work)
+  let had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !st.file) location.reload(); had = true; });
+}
 let installPrompt = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('install').classList.remove('hide'); });
 $('install').onclick = async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; $('install').classList.add('hide'); };
