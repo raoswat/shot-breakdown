@@ -42,15 +42,14 @@ async function load(file) {
   URL.revokeObjectURL(v.src);
   $('loaderr').textContent = '';
   setInfo(file.name, `${(file.size / 1e6).toFixed(0)} MB · ${v.videoWidth}×${v.videoHeight} · ${fmtTime(v.duration)}`);
-  st.box ??= { x: 0.70, y: 0.0, w: 0.30, h: 0.20 };
-  st.snapIndex = 0;
+  st.snapIndex = 0; st.preview = null; // readings were of the last video
   $('s1').classList.add('hide'); $('work').classList.remove('hide'); $('s4').classList.add('hide');
   const strip = $('strip'); strip.textContent = '';
   st.snaps.forEach((c, i) => { const b = document.createElement('button'), im = new Image();
     im.src = c.toDataURL('image/jpeg', 0.6); im.alt = ''; b.appendChild(im); b.setAttribute('aria-label', `Snapshot ${i + 1}`);
     b.onclick = () => { st.snapIndex = i; drawSnap(); readBox(); }; strip.appendChild(b); });
   setStep(2); $('status').textContent = ''; $('log').textContent = '';
-  drawSnap(); readBox(); readDesc();
+  drawSnap(); readBox(); readDesc(); updateStart();
 }
 const once = (el, ev) => new Promise((res, rej) => { el.addEventListener(ev, res, { once: true }); el.addEventListener('error', rej, { once: true }); });
 const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -81,7 +80,7 @@ $('stage').onpointermove = e => { if (!dragFrom) return; const p = frac(e);
 $('stage').onpointerup = () => { if (!dragFrom) return; dragFrom = null;
   const b = st.mode === 'desc' ? st.dbox : st.box;
   if (!(b && b.w > 0.005 && b.h > 0.005)) return;
-  if (st.mode === 'desc') readDesc(); else readBox(); };
+  if (st.mode === 'desc') readDesc(true); else readBox(true); };
 function setMode(m) {
   st.mode = m;
   $('modeShot').classList.toggle('on', m === 'shot'); $('modeShot').setAttribute('aria-pressed', m === 'shot');
@@ -107,40 +106,61 @@ $('next').onclick = () => { if (!st.snaps.length) return; st.snapIndex = (st.sna
 addEventListener('keydown', e => { if (/INPUT|TEXTAREA/.test(e.target.tagName)) return; if (e.key === 'ArrowLeft') $('prev').click(); if (e.key === 'ArrowRight') $('next').click(); });
 
 let readSeq = 0;
-async function readBox() {
+// Reads the shot-number box on every snapshot. Some snapshots have no shot number (title
+// cards, black): right after a box is drawn on one of those, show one that has.
+async function readBox(justDrawn = false) {
   const seq = ++readSeq, src = st.snaps[st.snapIndex]; if (!src || !st.box) return;
-  const im = cropGray(src, src.width, src.height);
-  $('crop').src = grayToURL(im);
+  $('crop').src = grayToURL(cropGray(src, src.width, src.height));
   $('reads').textContent = 'reading…'; $('reads').className = '';
-  // the label may be light on dark or dark on light: keep whichever gives cleaner characters
-  const a = mainRun(glyphs(im, 1)), b = mainRun(glyphs(im, -1));
-  st.polarity = (b.length > a.length) ? -1 : 1;
-  const gs = st.polarity === 1 ? a : b;
-  const none = () => { $('reads').textContent = 'Nothing readable here: move or resize the box'; $('reads').className = 'none'; };
-  if (!gs.length) { if (seq === readSeq) none(); return; }
-  // learn the characters from all the snapshots, as the shot finding does from the whole video
-  const key = JSON.stringify(st.box) + st.polarity;
+  const key = JSON.stringify(st.box);
   if (st.preview?.key !== key) {
-    const snaps = st.snaps.map(c => { const m = cropGray(c, c.width, c.height); return { im: m, gs: mainRun(glyphs(m, st.polarity)) }; });
-    const learned = await learnCharacters(snaps, 1);
+    const crops = st.snaps.map(c => cropGray(c, c.width, c.height));
+    // the label may be light on dark or dark on light: keep whichever gives more characters, over all snapshots
+    const count = pol => crops.reduce((n, m) => n + mainRun(glyphs(m, pol)).length, 0);
+    st.polarity = count(-1) > count(1) ? -1 : 1;
+    const snaps = crops.map(m => ({ im: m, gs: mainRun(glyphs(m, st.polarity)) }));
+    let codes = snaps.map(() => '');
+    if (snaps.some(x => x.gs.length)) { const learned = await learnCharacters(snaps, 1); codes = snaps.map(x => x.gs.length ? learned.codeOf(x.ids, x.gs) : ''); }
     if (seq !== readSeq) return;
-    st.preview = { key, codes: snaps.map(x => x.gs.length ? learned.codeOf(x.ids, x.gs) : '') };
+    st.preview = { key, codes: codes.map(t => /[A-Za-z0-9]/.test(t) ? t : '') }; // a stray speck is not a label
   }
-  const t = st.preview.codes[st.snapIndex] || '';
-  if (/[A-Za-z0-9]/.test(t)) $('reads').textContent = t; else none(); // a stray speck is not a label
+  const codes = st.preview.codes, found = codes.filter(Boolean).length;
+  if (justDrawn && !codes[st.snapIndex] && found) { // jump to the nearest snapshot that shows it
+    const k = [...codes.keys()].sort((a, b) => Math.abs(a - st.snapIndex) - Math.abs(b - st.snapIndex)).find(i => codes[i]);
+    st.snapIndex = k; drawSnap(); $('crop').src = grayToURL(cropGray(st.snaps[k], st.snaps[k].width, st.snaps[k].height)); readDesc();
+  }
+  const t = codes[st.snapIndex];
+  if (t) { $('reads').textContent = t; $('reads').className = ''; }
+  else if (found) { $('reads').textContent = `No shot number on this snapshot (read on ${found} of ${codes.length}): use ‹ › to see one`; $('reads').className = 'none'; }
+  else { $('reads').textContent = 'No shot number in this box on any snapshot: drag the box again, around the shot number'; $('reads').className = 'none'; }
+  updateStart();
+}
+// Start is ready once there is a shot-number box that reads on some snapshot
+function updateStart() {
+  const ok = !!st.box && !!st.preview?.codes.some(Boolean);
+  $('start').disabled = !ok;
+  $('starthint').textContent = !st.box ? 'First click Select shot number and drag a box around the shot number.'
+    : ok ? '' : 'The shot-number box has no shot number in it yet.';
 }
 
 // ---------- description ----------
 let descSeq = 0;
-async function readDesc() {
+async function readDesc(justDrawn = false) {
   const seq = ++descSeq, src = st.snaps[st.snapIndex]; if (!src || !st.dbox) return;
   $('dnone').classList.add('hide'); $('dsome').classList.remove('hide');
   const im = cropGray(src, src.width, src.height, st.dbox);
   $('dcrop').src = grayToURL(im);
   $('dreads').textContent = 'reading…'; $('dreads').className = '';
-  const t = await readText(im);
+  let t = await readText(im);
   if (seq !== descSeq) return;
-  if (t) $('dreads').textContent = t; else { $('dreads').textContent = 'No description on this snapshot'; $('dreads').className = 'none'; }
+  if (!t && justDrawn) { // drawn on a snapshot without it: show the nearest one that has it
+    const order = [...st.snaps.keys()].sort((a, b) => Math.abs(a - st.snapIndex) - Math.abs(b - st.snapIndex));
+    for (const k of order) { const c = st.snaps[k], m = cropGray(c, c.width, c.height, st.dbox), r = await readText(m);
+      if (seq !== descSeq) return;
+      if (r) { st.snapIndex = k; drawSnap(); $('dcrop').src = grayToURL(m); t = r; readBox(); break; } }
+  }
+  if (t) { $('dreads').textContent = t; $('dreads').className = ''; }
+  else { $('dreads').textContent = justDrawn ? 'No description in this box on any snapshot: drag the box again, around the description' : 'No description on this snapshot'; $('dreads').className = 'none'; }
 }
 // The text in a box, line by line, with its spaces, as written. Text is told from picture by
 // shape: characters are separate blobs not touching the box edge, of a text-like size.
@@ -498,12 +518,13 @@ function say(t) { const l = $('log'); l.textContent += t + '\n'; l.scrollTop = l
 function status(t) { $('status').textContent = t; }
 $('stop').onclick = () => { st.stop = true; };
 $('start').onclick = async () => {
+  if (!st.box) { updateStart(); return; }
   st.stop = false; $('log').textContent = '';
   $('start').disabled = true; $('stop').classList.remove('hide'); $('bar').classList.remove('hide'); setStep(3);
   $('s4').classList.add('hide');
   try { await findShots(); }
   catch (e) { status(e.message); say(e.stack || e.message); }
-  finally { $('start').disabled = false; $('stop').classList.add('hide'); $('bar').classList.add('hide'); }
+  finally { $('stop').classList.add('hide'); $('bar').classList.add('hide'); updateStart(); }
 };
 
 async function findShots() {
@@ -599,6 +620,7 @@ async function findShots() {
   while (starts.length && !starts.at(-1).code) { videoEnd = starts.pop().f; approx.pop(); }
   for (let j = starts.length - 1; j > 0; j--) if (!starts[j].code) { starts.splice(j, 1); approx.splice(j, 1); }
   st.shots = [];
+  if (!starts.length) throw new Error('No shot numbers found in the box in this video. Check the box is around the shot number (‹ › to look at other snapshots), then Start again.');
   starts.forEach((s, j) => {
     const end = (j + 1 < starts.length ? starts[j + 1].f : videoEnd) - 1;
     const ap = approx[j], mid = Math.round((ap.a + ap.b) / 2);
@@ -774,6 +796,7 @@ $('copy').onclick = async () => {
   catch { $('copy').textContent = 'Copy failed'; }
 };
 $('xlsx').onclick = async () => {
+  if (!st.shots.length) return;
   const rows = finalRows(), wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Shots');
   ws.columns = [{ header: 'Shot #', width: 18 }, { header: 'Frame Count', width: 12 }, { header: 'Thumbnail', width: 34 },
     ...(st.withDesc ? [{ header: 'Description', width: 44 }] : [])];
@@ -804,6 +827,7 @@ $('xlsx').onclick = async () => {
 function removeVideo(message) {
   st.stop = true; forgetResults();
   st.file = null; st.snaps = []; st.snapIndex = 0; st.box = null; st.dbox = null; st.preview = null; st.withDesc = false;
+  updateStart();
   $('dsome').classList.add('hide'); $('dnone').classList.remove('hide'); $('dcrop').removeAttribute('src'); setMode('shot');
   $('file').value = '';
   const c = $('snap'); c.width = c.height = 0;

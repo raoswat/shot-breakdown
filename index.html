@@ -131,6 +131,7 @@ table.nodesc .dcol{display:none}
 .card.pick{transition:border-color .15s,box-shadow .15s}
 #scard.active{border-color:#ffd23f;box-shadow:0 0 0 1px #ffd23f}
 #dcard.active{border-color:#4cc9f0;box-shadow:0 0 0 1px #4cc9f0}
+#starthint:empty{display:none}
 td button.join{font-size:13px;min-height:36px;padding:0 12px;background:transparent;color:var(--dim)}
 td button.join:hover{color:var(--ink)}
 
@@ -194,7 +195,8 @@ td button.join:hover{color:var(--ink)}
     </div>
     <div class="card" id="s3">
       <h3>Find the shots</h3>
-      <div class="runrow"><button id="start" class="go">Start</button><button id="stop" class="hide">Stop</button></div>
+      <p id="starthint" class="tip" style="margin:0 0 10px"></p>
+      <div class="runrow"><button id="start" class="go" disabled>Start</button><button id="stop" class="hide">Stop</button></div>
       <progress id="bar" value="0" max="1" class="hide"></progress>
       <p id="status"></p>
       <details><summary>Details</summary><div id="log"></div></details>
