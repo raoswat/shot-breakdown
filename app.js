@@ -905,10 +905,12 @@ $('xpsave').onclick = async () => {
     const buf = await r.thumb.arrayBuffer(), bmp = await createImageBitmap(r.thumb);
     const k = Math.min((cellW - 4) / bmp.width, (cellH - 4) / bmp.height);
     const id = wb.addImage({ buffer: buf, extension: 'jpeg' });
-    // anchored by both corners inside its cell: the standard form (a one-corner anchor with
-    // editAs is outside the file format, and stricter programs drop such pictures)
-    const iw = bmp.width * k, ih = bmp.height * k;
-    ws.addImage(id, { tl: { col: 2 + 2 / cellW, row: i + 1 + 2 / cellH }, br: { col: 2 + (2 + iw) / cellW, row: i + 1 + (2 + ih) / cellH }, editAs: 'oneCell' });
+    // Both corners inside its cell, given in exact units (EMU, 9525 a pixel), so it keeps the
+    // video's shape: the library's fractions of a column are not real widths, and its
+    // one-corner form carries a setting outside the file format that strict readers reject.
+    const iw = Math.round(bmp.width * k), ih = Math.round(bmp.height * k), px = 9525;
+    ws.addImage(id, { tl: { nativeCol: 2, nativeColOff: 2 * px, nativeRow: i + 1, nativeRowOff: 2 * px },
+      br: { nativeCol: 2, nativeColOff: (2 + iw) * px, nativeRow: i + 1, nativeRowOff: (2 + ih) * px }, editAs: 'oneCell' });
   }
   const blob = new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const name = st.file.name.replace(/\.[^.]+$/, '') + ' shots.xlsx';
