@@ -7,7 +7,7 @@ const $ = id => document.getElementById(id);
 const SAMPLE = 6;          // read the label every 6th frame; cuts are then pinned to the exact frame
 const SCALE = 3;           // the label area is enlarged 3x before reading
 const THUMB_W = 640;
-const st = { file: null, snaps: [], snapIndex: 0, box: null, polarity: 1, stop: false, shots: [] };
+const st = { file: null, snaps: [], snapIndex: 0, box: null, dbox: null, mode: 'shot', polarity: 1, stop: false, shots: [] };
 window.__st = st; // for the automated checks in tests/
 
 // ---------- 1. load ----------
@@ -50,7 +50,7 @@ async function load(file) {
     im.src = c.toDataURL('image/jpeg', 0.6); im.alt = ''; b.appendChild(im); b.setAttribute('aria-label', `Snapshot ${i + 1}`);
     b.onclick = () => { st.snapIndex = i; drawSnap(); readBox(); }; strip.appendChild(b); });
   setStep(2); $('status').textContent = ''; $('log').textContent = '';
-  drawSnap(); readBox();
+  drawSnap(); readBox(); readDesc();
 }
 const once = (el, ev) => new Promise((res, rej) => { el.addEventListener(ev, res, { once: true }); el.addEventListener('error', rej, { once: true }); });
 const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -61,11 +61,13 @@ function drawSnap() {
   const src = st.snaps[st.snapIndex]; if (!src) return;
   snap.width = src.width; snap.height = src.height;
   sctx.drawImage(src, 0, 0);
-  const b = st.box; if (!b) return;
-  const W = snap.width, H = snap.height, x = b.x * W, y = b.y * H, w = b.w * W, h = b.h * H;
-  sctx.fillStyle = 'rgba(0,0,0,.5)';
-  sctx.beginPath(); sctx.rect(0, 0, W, H); sctx.rect(x, y, w, h); sctx.fill('evenodd');
-  sctx.strokeStyle = '#ffd23f'; sctx.lineWidth = Math.max(2, W / 500); sctx.strokeRect(x, y, w, h);
+  const W = snap.width, H = snap.height, boxes = [[st.box, '#ffd23f'], [st.dbox, '#4cc9f0']].filter(b => b[0]);
+  if (boxes.length) { // dim all but the boxes
+    sctx.fillStyle = 'rgba(0,0,0,.5)'; sctx.beginPath(); sctx.rect(0, 0, W, H);
+    for (const [b] of boxes) sctx.rect(b.x * W, b.y * H, b.w * W, b.h * H);
+    sctx.fill('evenodd');
+  }
+  for (const [b, colour] of boxes) { sctx.strokeStyle = colour; sctx.lineWidth = Math.max(2, W / 500); sctx.strokeRect(b.x * W, b.y * H, b.w * W, b.h * H); }
   $('snapno').textContent = `Snapshot ${st.snapIndex + 1} of ${st.snaps.length}`;
   [...$('strip').children].forEach((b, i) => b.classList.toggle('on', i === st.snapIndex));
 }
@@ -74,12 +76,26 @@ const frac = e => { const r = snap.getBoundingClientRect(); return { x: clamp((e
 const clamp = v => Math.min(1, Math.max(0, v));
 $('stage').onpointerdown = e => { dragFrom = frac(e); $('stage').setPointerCapture(e.pointerId); $('stagehint').classList.add('hide'); };
 $('stage').onpointermove = e => { if (!dragFrom) return; const p = frac(e);
-  st.box = { x: Math.min(p.x, dragFrom.x), y: Math.min(p.y, dragFrom.y), w: Math.abs(p.x - dragFrom.x), h: Math.abs(p.y - dragFrom.y) }; drawSnap(); };
+  const b = { x: Math.min(p.x, dragFrom.x), y: Math.min(p.y, dragFrom.y), w: Math.abs(p.x - dragFrom.x), h: Math.abs(p.y - dragFrom.y) };
+  if (st.mode === 'desc') st.dbox = b; else st.box = b; drawSnap(); };
 $('stage').onpointerup = () => { if (!dragFrom) return; dragFrom = null;
-  if (st.box.w > 0.005 && st.box.h > 0.005) readBox(); };
-$('prev').onclick = () => { if (!st.snaps.length) return; st.snapIndex = (st.snapIndex + st.snaps.length - 1) % st.snaps.length; drawSnap(); readBox(); };
-$('next').onclick = () => { if (!st.snaps.length) return; st.snapIndex = (st.snapIndex + 1) % st.snaps.length; drawSnap(); readBox(); };
-addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; if (e.key === 'ArrowLeft') $('prev').click(); if (e.key === 'ArrowRight') $('next').click(); });
+  const b = st.mode === 'desc' ? st.dbox : st.box;
+  if (!(b && b.w > 0.005 && b.h > 0.005)) return;
+  if (st.mode === 'desc') readDesc(); else readBox(); };
+function setMode(m) {
+  st.mode = m;
+  $('modeShot').classList.toggle('on', m === 'shot'); $('modeShot').setAttribute('aria-pressed', m === 'shot');
+  $('modeDesc').classList.toggle('on', m === 'desc'); $('modeDesc').setAttribute('aria-pressed', m === 'desc');
+  $('drawwhat').textContent = m === 'desc' ? 'Drag a box over the description' : 'Drag a box over the shot number';
+  $('stagehint').textContent = m === 'desc' ? 'Click and drag around the description: all its lines' : 'Click and drag around the shot number only';
+  $('stagehint').classList.remove('hide');
+}
+$('modeShot').onclick = () => setMode('shot');
+$('modeDesc').onclick = () => setMode('desc');
+$('dclear').onclick = () => { st.dbox = null; st.descPreview = null; $('dsome').classList.add('hide'); $('dnone').classList.remove('hide'); drawSnap(); setMode('shot'); };
+$('prev').onclick = () => { if (!st.snaps.length) return; st.snapIndex = (st.snapIndex + st.snaps.length - 1) % st.snaps.length; drawSnap(); readBox(); readDesc(); };
+$('next').onclick = () => { if (!st.snaps.length) return; st.snapIndex = (st.snapIndex + 1) % st.snaps.length; drawSnap(); readBox(); readDesc(); };
+addEventListener('keydown', e => { if (/INPUT|TEXTAREA/.test(e.target.tagName)) return; if (e.key === 'ArrowLeft') $('prev').click(); if (e.key === 'ArrowRight') $('next').click(); });
 
 let readSeq = 0;
 async function readBox() {
@@ -105,15 +121,101 @@ async function readBox() {
   if (/[A-Za-z0-9]/.test(t)) $('reads').textContent = t; else none(); // a stray speck is not a label
 }
 
+// ---------- description ----------
+let descSeq = 0;
+async function readDesc() {
+  const seq = ++descSeq, src = st.snaps[st.snapIndex]; if (!src || !st.dbox) return;
+  $('dnone').classList.add('hide'); $('dsome').classList.remove('hide');
+  const im = cropGray(src, src.width, src.height, st.dbox);
+  $('dcrop').src = grayToURL(im);
+  $('dreads').textContent = 'reading…'; $('dreads').className = '';
+  const t = await readText(im);
+  if (seq !== descSeq) return;
+  if (t) $('dreads').textContent = t; else { $('dreads').textContent = 'No description on this snapshot'; $('dreads').className = 'none'; }
+}
+// The text in a box, line by line, with its spaces, as written. Text is told from picture by
+// shape: characters are separate blobs not touching the box edge, of a text-like size.
+async function readText(im) {
+  const { w, h, g } = im;
+  let best = null;
+  for (const pol of [1, -1]) for (const thr of [140, otsu(g)]) {
+    const on = pol === 1 ? i => g[i] > thr : i => g[i] < thr, keep = textBlobs(im, on);
+    if (keep.n && (!best || keep.score > best.score)) best = keep;
+  }
+  if (!best) return '';
+  const pad = 24, cv = document.createElement('canvas'); cv.width = w + 2 * pad; cv.height = h + 2 * pad;
+  const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height);
+  const id = x.getImageData(pad, pad, w, h);
+  for (const j of best.px) { id.data[j * 4] = id.data[j * 4 + 1] = id.data[j * 4 + 2] = 0; }
+  x.putImageData(id, pad, pad);
+  const { data } = await (await textWorker()).recognize(cv);
+  // trim each line, and drop stray marks at its ends (a lone symbol is not part of the text)
+  const junk = /^[^A-Za-z0-9&()#@$%]+$/;
+  return data.text.split('\n').map(l => { const w = l.trim().split(/(\s+)/);
+      while (w.length && (junk.test(w[0]) || !w[0].trim())) w.shift();
+      while (w.length && (junk.test(w.at(-1)) || !w.at(-1).trim())) w.pop();
+      return w.join('').replace(/[™®©°¶§|~^`]+$/g, ''); })
+    .filter(l => /[A-Za-z0-9]/.test(l)).join('\n');
+}
+function otsu(g) {
+  const hist = new Array(256).fill(0); for (const v of g) hist[v]++;
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sB = 0, wB = 0, best = 0, thr = 128;
+  for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = g.length - wB; if (!wF) break;
+    sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best) { best = v; thr = t; } }
+  return thr;
+}
+function textBlobs(im, on) {
+  const { w, h } = im, lab = new Uint8Array(w * h), blobs = [];
+  for (let i = 0; i < w * h; i++) if (on(i) && !lab[i]) {
+    const stack = [i], px = []; lab[i] = 1; let x0 = w, x1 = 0, y0 = h, y1 = 0;
+    while (stack.length) { const j = stack.pop(), x = j % w, y = (j / w) | 0; px.push(j);
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (const k of [x > 0 ? j - 1 : -1, x < w - 1 ? j + 1 : -1, y > 0 ? j - w : -1, y < h - 1 ? j + w : -1])
+        if (k >= 0 && !lab[k] && on(k)) { lab[k] = 1; stack.push(k); } }
+    blobs.push({ px, x0, x1, y0, y1 });
+  }
+  const ok = blobs.filter(b => b.x0 > 0 && b.y0 > 0 && b.x1 < w - 1 && b.y1 < h - 1 && b.px.length >= 6 &&
+    b.y1 - b.y0 < h * 0.8 && b.x1 - b.x0 < w * 0.5);
+  if (!ok.length) return { n: 0 };
+  const hs = ok.map(b => b.y1 - b.y0 + 1).sort((a, b) => a - b), H = hs[Math.floor(hs.length * 0.7)];
+  const letters = ok.filter(b => b.y1 - b.y0 + 1 >= H * 0.6 && b.y1 - b.y0 + 1 <= H * 1.6);
+  // a small mark (, . - ') counts only on a line of letters, close to one: not a speck in the picture
+  const near = b => letters.some(l => b.y0 >= l.y0 - H * 0.3 && b.y1 <= l.y1 + H * 0.45 && b.x0 <= l.x1 + H * 0.7 && b.x1 >= l.x0 - H * 0.7);
+  const chars = ok.filter(b => { const bh = b.y1 - b.y0 + 1; return (bh >= H * 0.6 && bh <= H * 1.6) || (bh < H * 0.6 && near(b)); });
+  const big = letters.length; // letters of one size: text
+  const px = chars.flatMap(b => b.px);
+  return { n: chars.length, px, score: big - Math.abs(chars.length - big) * 0.2 };
+}
+let textW = null;
+async function textWorker() {
+  textW ??= (async () => { const w = await Tesseract.createWorker('eng', 1, TESS);
+    await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' }); return w; })();
+  return textW;
+}
+// the description of each shot: read on a few of its frames, the most common reading wins
+async function readDescriptions(shots, ims, progress) {
+  for (let k = 0; k < shots.length; k++) {
+    const sh = shots[k], frames = [...ims.keys()].filter(n => n >= sh.first && n <= sh.last);
+    // the same words read on most frames win; of their readings, the one with the fewest odd marks
+    const reads = []; for (const n of frames) reads.push(await readText(ims.get(n)));
+    const key = t => t.replace(/[^A-Za-z0-9]/g, '').toUpperCase(), odd = t => (t.match(/[^A-Za-z0-9 \n&\-.,'\/()]/g) || []).length;
+    const votes = new Map(); for (const t of reads) votes.set(key(t), (votes.get(key(t)) || 0) + 1);
+    const win = [...votes].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0]?.[0];
+    sh.desc = reads.filter(t => key(t) === win).sort((a, b) => odd(a) - odd(b) || a.length - b.length)[0] || '';
+    progress(k + 1, shots.length);
+  }
+}
+
 // ---------- image helpers ----------
 const work = document.createElement('canvas'), wctx = work.getContext('2d', { willReadFrequently: true });
-function cropPixels(W, H) {
-  const b = st.box, sx = Math.round(b.x * W), sy = Math.round(b.y * H);
+function cropPixels(W, H, b = st.box) {
+  const sx = Math.round(b.x * W), sy = Math.round(b.y * H);
   return { sx, sy, sw: Math.max(1, Math.round(b.w * W)), sh: Math.max(1, Math.round(b.h * H)) };
 }
 // the box, enlarged 3x, as grey values
-function cropGray(src, W, H) {
-  const { sx, sy, sw, sh } = cropPixels(W, H), w = sw * SCALE, h = sh * SCALE;
+function cropGray(src, W, H, box = st.box) {
+  const { sx, sy, sw, sh } = cropPixels(W, H, box), w = sw * SCALE, h = sh * SCALE;
   work.width = w; work.height = h;
   wctx.imageSmoothingEnabled = true; wctx.imageSmoothingQuality = 'high';
   wctx.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
@@ -440,6 +542,9 @@ async function findShots() {
   let s0 = 0;
   for (const i of [...changes.map(c => c.i), codes.length]) { approx.push({ code: codes[s0], a: samples[s0].n, b: i < codes.length ? samples[i].n - 1 : frames - 1 }); s0 = i; }
   for (const sh of approx) want.set(Math.round((sh.a + sh.b) / 2), (want.get(Math.round((sh.a + sh.b) / 2)) === 'read' ? 'both' : 'thumb'));
+  const dbox = st.dbox, descWant = new Set(), descIms = new Map();
+  if (dbox) for (const sh of approx) for (const q of [0.25, 0.5, 0.75]) descWant.add(Math.round(sh.a + (sh.b - sh.a) * q));
+  for (const n of descWant) if (!want.has(n)) want.set(n, 'desc');
 
   status('Pinning each cut to the exact frame…');
   const exact = new Map(), thumbs = new Map();
@@ -448,6 +553,8 @@ async function findShots() {
   const grab = (wanted, progress) => { const pending = [];
     return decodeAll(st.file, (f, n) => {
       const job = wanted.get(n); if (!job) return;
+      if (dbox && (descWant.has(n) || job === 'thumb' || job === 'both')) descIms.set(n, cropGray(f, f.displayWidth, f.displayHeight, dbox));
+      if (job === 'desc') return;
       const im = cropGray(f, f.displayWidth, f.displayHeight), gs = mainRun(glyphs(im, pol));
       exact.set(n, gs.length ? canon(codeOf(gs.map(c => classify(im, c, false)), gs)) : null);
       if (job === 'thumb' || job === 'both') {
@@ -506,12 +613,17 @@ async function findShots() {
     sh.thumbCode = exact.get(sh.mid) ?? null;    // the number read on the thumbnail itself
   }
   say(`Thumbnails: ${st.shots.length}, ${retake.length} retaken from the exact middle.`);
+  st.withDesc = !!dbox;
+  if (dbox) {
+    await readDescriptions(st.shots, descIms, (k, t) => status(`Reading descriptions… ${k} of ${t}`));
+    descIms.clear();
+  }
   const geo = x => x.gs.map(c => [c.x0, c.x1, c.y1 - c.y0 + 1, c.under ? 1 : 0]);
   st.debug = { codes, raw, sampleFrames: samples.map(x => x.n), exact: [...exact],
     geometry: samples.filter(x => x.gs.length).filter((_, k) => k % 25 === 0).map(x => ({ n: x.n, code: codeOf(x.ids, x.gs), g: geo(x) })),
     groups: groups.map(g => ({ label: g.label, n: g.n, votes: g.votes })),
     groupDist: groups.map(a => groups.map(b => Math.round(shapeDist(a.rep, b.rep)))),
-    shots: st.shots.map(s => ({ code: s.code, frames: s.frames, first: s.first, mid: s.mid, thumbCode: s.thumbCode })) };
+    shots: st.shots.map(s => ({ code: s.code, frames: s.frames, first: s.first, mid: s.mid, thumbCode: s.thumbCode, desc: s.desc })) };
   showResults();
   status(`Done in ${((performance.now() - t0) / 1000).toFixed(0)} s: ${st.shots.length} shots.`);
   $('bar').value = 1;
@@ -601,7 +713,7 @@ const shown = new Map(); // thumbnail Blob -> its object URL, so each is made on
 function thumbURL(b) { if (!shown.has(b)) shown.set(b, URL.createObjectURL(b)); return shown.get(b); }
 function forgetResults() { for (const u of shown.values()) URL.revokeObjectURL(u); shown.clear(); st.shots = []; st.debug = null; $('rows').textContent = ''; }
 function showResults() {
-  $('s4').classList.remove('hide'); setStep(4);
+  $('s4').classList.remove('hide'); setStep(4); $('table').classList.toggle('nodesc', !st.withDesc);
   const len = {}; for (const s of st.shots) len[s.code.length] = (len[s.code.length] || 0) + 1;
   const usual = +(Object.entries(len).sort((a, b) => b[1] - a[1])[0]?.[0] || 0);
   const tb = $('rows'); tb.textContent = '';
@@ -618,8 +730,12 @@ function showResults() {
     const c = td(); c.className = 'frames'; c.textContent = sh.frames;
     const sm = document.createElement('small'); sm.textContent = `${fmtTime(sh.frames / (st.fps || 24))} · from frame ${sh.first + 1}`; c.appendChild(sm);
     const d = td(); if (sh.thumb) { const im = new Image(); im.className = 'thumb'; im.src = thumbURL(sh.thumb); im.alt = 'Thumbnail of ' + sh.code; d.appendChild(im); }
+    const dd = td(); dd.className = 'dcol';
+    if (st.withDesc) { const ta = document.createElement('textarea'); ta.className = 'desc'; ta.id = 'desc-' + i; ta.value = sh.desc || '';
+      ta.rows = Math.max(2, (sh.desc || '').split('\n').length); ta.setAttribute('aria-label', `Description of row ${i + 1}`);
+      ta.oninput = () => { sh.desc = ta.value; }; dd.appendChild(ta); }
     const e = td(); if (i > 0) { const btn = document.createElement('button'); btn.className = 'join'; btn.textContent = 'Join to row above';
-      btn.onclick = () => { const up = st.shots[i - 1]; up.frames += sh.frames; up.last = sh.last; st.shots.splice(i, 1); showResults(); }; e.appendChild(btn); }
+      btn.onclick = () => { const up = st.shots[i - 1]; up.frames += sh.frames; up.last = sh.last; up.desc ||= sh.desc; st.shots.splice(i, 1); showResults(); }; e.appendChild(btn); }
     tb.appendChild(tr);
   });
   const total = st.shots.reduce((t, s) => t + s.frames, 0);
@@ -638,22 +754,26 @@ function reasons(sh, usual) {
 }
 function finalRows() { // join neighbouring rows with the same shot number
   const out = [];
-  for (const s of st.shots) { if (out.length && out.at(-1).code === s.code) out.at(-1).frames += s.frames; else out.push({ ...s }); }
+  for (const s of st.shots) { const up = out.at(-1); if (up && up.code === s.code) { up.frames += s.frames; up.desc ||= s.desc; } else out.push({ ...s }); }
   return out;
 }
 $('copy').onclick = async () => {
-  const t = ['Shot #\tFrame Count', ...finalRows().map(r => `${r.code}\t${r.frames}`)].join('\n');
+  const cell = v => /[\t\n"]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; // spreadsheets paste this as one cell
+  const t = [['Shot #', 'Frame Count', ...(st.withDesc ? ['Description'] : [])].join('\t'),
+    ...finalRows().map(r => [r.code, r.frames, ...(st.withDesc ? [cell(r.desc || '')] : [])].join('\t'))].join('\n');
   try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy as text', 1500); }
   catch { $('copy').textContent = 'Copy failed'; }
 };
 $('xlsx').onclick = async () => {
   const rows = finalRows(), wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Shots');
-  ws.columns = [{ header: 'Shot #', width: 18 }, { header: 'Frame Count', width: 12 }, { header: 'Thumbnail', width: 34 }];
+  ws.columns = [{ header: 'Shot #', width: 18 }, { header: 'Frame Count', width: 12 }, { header: 'Thumbnail', width: 34 },
+    ...(st.withDesc ? [{ header: 'Description', width: 44 }] : [])];
   ws.getRow(1).font = { bold: true }; ws.views = [{ state: 'frozen', ySplit: 1 }];
   const cellW = 240, cellH = 135;
   for (let i = 0; i < rows.length; i++) {
-    const r = rows[i], row = ws.addRow([r.code, r.frames]);
+    const r = rows[i], row = ws.addRow(st.withDesc ? [r.code, r.frames, null, r.desc || ''] : [r.code, r.frames]);
     row.height = cellH * 0.75; row.alignment = { vertical: 'middle' };
+    if (st.withDesc) row.getCell(4).alignment = { vertical: 'middle', wrapText: true }; // line breaks as in the video
     if (!r.thumb) continue;
     const buf = await r.thumb.arrayBuffer(), bmp = await createImageBitmap(r.thumb);
     const k = Math.min((cellW - 4) / bmp.width, (cellH - 4) / bmp.height);
@@ -674,7 +794,8 @@ $('xlsx').onclick = async () => {
 // (The original file on the computer's disk is the person's own; a web page cannot delete it.)
 function removeVideo(message) {
   st.stop = true; forgetResults();
-  st.file = null; st.snaps = []; st.snapIndex = 0; st.box = null; st.preview = null;
+  st.file = null; st.snaps = []; st.snapIndex = 0; st.box = null; st.dbox = null; st.preview = null; st.withDesc = false;
+  $('dsome').classList.add('hide'); $('dnone').classList.remove('hide'); $('dcrop').removeAttribute('src'); setMode('shot');
   $('file').value = '';
   const c = $('snap'); c.width = c.height = 0;
   $('crop').removeAttribute('src'); $('strip').textContent = ''; $('reads').textContent = '–';
