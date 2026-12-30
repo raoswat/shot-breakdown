@@ -123,6 +123,14 @@ td img.lab{height:32px;max-width:220px;object-fit:contain;display:block;backgrou
 td textarea.desc{font:500 15px/1.4 var(--sans);color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:6px;padding:8px;width:100%;min-width:220px;min-height:64px;resize:vertical}
 td textarea.desc:focus-visible{outline:2px solid #4cc9f0;outline-offset:1px}
 table.nodesc .dcol{display:none}
+.chead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.chead h3{margin:0}
+.pickbtn{min-height:36px;font-size:13px;padding:0 12px;background:transparent}
+.pickbtn.amber{border-color:#ffd23f;color:#ffd23f}.pickbtn.cyan{border-color:#4cc9f0;color:#4cc9f0}
+.pickbtn[aria-pressed=true].amber{background:#ffd23f;color:#1a1206}.pickbtn[aria-pressed=true].cyan{background:#4cc9f0;color:#06161c}
+.card.pick{transition:border-color .15s,box-shadow .15s}
+#scard.active{border-color:#ffd23f;box-shadow:0 0 0 1px #ffd23f}
+#dcard.active{border-color:#4cc9f0;box-shadow:0 0 0 1px #4cc9f0}
 td button.join{font-size:13px;min-height:36px;padding:0 12px;background:transparent;color:var(--dim)}
 td button.join:hover{color:var(--ink)}
 
@@ -170,15 +178,15 @@ td button.join:hover{color:var(--ink)}
   </section>
   <aside class="side">
     <div class="card"><h3>Video</h3><p id="fileinfo"></p></div>
-    <div class="card">
-      <h3>Shot number in the box</h3>
+    <div class="card pick active" id="scard">
+      <div class="chead"><h3>Shot number in the box</h3><button id="pickShot" class="pickbtn amber" aria-pressed="true">Select shot number</button></div>
       <div class="readout"><img id="crop" alt="The selected area"><div id="reads">–</div></div>
       <div class="navrow" style="margin-top:10px"><button id="prev" aria-label="Previous snapshot">‹</button><span id="snapno"></span><button id="next" aria-label="Next snapshot">›</button></div>
       <p class="tip">Check a few snapshots: the box is followed through every frame of the video.</p>
     </div>
-    <div class="card" id="dcard">
-      <h3>Description in the box</h3>
-      <div id="dnone" class="tip">Optional. If the video shows a description, choose <b>Description</b> above the picture and drag a box over it: it goes in its own column, exactly as written.</div>
+    <div class="card pick" id="dcard">
+      <div class="chead"><h3>Description in the box</h3><button id="pickDesc" class="pickbtn cyan" aria-pressed="false">Select description</button></div>
+      <div id="dnone" class="tip">Optional. Click <b>Select description</b>, then drag a box over the description in the picture, all its lines. It goes in its own column, exactly as written.</div>
       <div id="dsome" class="hide">
         <div class="readout"><img id="dcrop" alt="The description area"><div id="dreads">–</div></div>
         <button id="dclear" class="quiet" style="margin-top:10px">Remove description box</button>

@@ -89,7 +89,16 @@ function setMode(m) {
   $('drawwhat').textContent = m === 'desc' ? 'Drag a box over the description' : 'Drag a box over the shot number';
   $('stagehint').textContent = m === 'desc' ? 'Click and drag around the description: all its lines' : 'Click and drag around the shot number only';
   $('stagehint').classList.remove('hide');
+  $('scard').classList.toggle('active', m === 'shot'); $('dcard').classList.toggle('active', m === 'desc');
+  $('pickShot').setAttribute('aria-pressed', m === 'shot'); $('pickDesc').setAttribute('aria-pressed', m === 'desc');
+  $('pickShot').textContent = m === 'shot' ? 'Selecting shot number' : 'Select shot number';
+  $('pickDesc').textContent = m === 'desc' ? 'Selecting description' : (st.dbox ? 'Change description box' : 'Select description');
 }
+// each card's own button: draw that box next; bring the picture into view if it is off screen
+const pick = m => { setMode(m); const r = $('stage').getBoundingClientRect();
+  if (r.bottom < 80 || r.top > innerHeight - 80) $('stage').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); };
+$('pickShot').onclick = () => pick('shot');
+$('pickDesc').onclick = () => pick('desc');
 $('modeShot').onclick = () => setMode('shot');
 $('modeDesc').onclick = () => setMode('desc');
 $('dclear').onclick = () => { st.dbox = null; st.descPreview = null; $('dsome').classList.add('hide'); $('dnone').classList.remove('hide'); drawSnap(); setMode('shot'); };
